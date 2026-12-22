@@ -1,0 +1,683 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  BarChart3,
+  Bluetooth,
+  Clock,
+  Loader2,
+  Settings,
+  Ticket,
+} from 'lucide-react';
+import { CashierView } from './components/CashierView';
+import { ClubLogo } from './components/ClubLogo';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { HistoryView } from './components/HistoryView';
+import { LoginScreen } from './components/LoginScreen';
+import { ReceiptModal } from './components/ReceiptModal';
+import { ReceiptPaper } from './components/ReceiptPaper';
+import { RecapView } from './components/RecapView';
+import { SettingsView } from './components/SettingsView';
+import { auth, googleProvider } from './lib/firebase';
+import {
+  createPoolTransaction,
+  createTicket,
+  deleteTicket,
+  getOrCreateClubSettings,
+  listTickets,
+  listTransactions,
+  saveClubSettings,
+  SaveTicketInput,
+  seedDefaultTickets,
+  updateTicket,
+  voidTransaction,
+} from './lib/firestoreService';
+import { downloadReceiptPdf } from './lib/receiptPdf';
+import {
+  buildDailyRecapEscPosBytes,
+  buildReceiptEscPosBytes,
+  buildTestPrintEscPosBytes,
+  connectBluetoothPrinter,
+  DailyRecapPrintData,
+  disconnectBluetoothPrinter,
+  PrinterConnectionState,
+  writeEscPosToPrinter,
+} from './lib/thermalPrinter';
+import {
+  AppTab,
+  ClubSettings,
+  DEFAULT_CLUB_SETTINGS,
+  PaymentMethod,
+  SCHEMA_LIMITS,
+  TicketItem,
+  Transaction,
+} from './types/pos';
+import { formatRupiah } from './utils/format';
+
+const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof Ticket }> = [
+  { id: 'kasir', label: 'Kasir', icon: Ticket },
+  { id: 'riwayat', label: 'Riwayat', icon: Clock },
+  { id: 'rekap', label: 'Rekap', icon: BarChart3 },
+  { id: 'pengaturan', label: 'Pengaturan', icon: Settings },
+];
+
+const EMPTY_PRINTER: PrinterConnectionState = {
+  device: null,
+  characteristic: null,
+  deviceName: null,
+  connected: false,
+};
+
+function CashierApp() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<AppTab>('kasir');
+  const [dataLoading, setDataLoading] = useState(false);
+  const [loadingDefaults, setLoadingDefaults] = useState(false);
+  const [submittingTx, setSubmittingTx] = useState(false);
+
+  const [settings, setSettings] = useState<ClubSettings>({
+    ownerId: '',
+    ...DEFAULT_CLUB_SETTINGS,
+  });
+  const [tickets, setTickets] = useState<TicketItem[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [cart, setCart] = useState<Record<string, number>>({});
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+
+  const [activeReceipt, setActiveReceipt] = useState<Transaction | null>(null);
+  const [receiptMode, setReceiptMode] = useState<'new' | 'history'>('new');
+  const [printTarget, setPrintTarget] = useState<Transaction | null>(null);
+
+  const [printer, setPrinter] = useState<PrinterConnectionState>(EMPTY_PRINTER);
+  const [printing, setPrinting] = useState(false);
+  const printerRef = useRef<PrinterConnectionState>(EMPTY_PRINTER);
+
+  const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'error' } | null>(null);
+  const toastTimer = useRef<number | null>(null);
+
+  const showToast = useCallback((text: string, kind: 'ok' | 'error' = 'ok') => {
+    setToast({ text, kind });
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      setAuthReady(true);
+    });
+    return () => {
+      unsub();
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  const loadWorkspaceData = useCallback(
+    async (currentUser: User) => {
+      setDataLoading(true);
+      try {
+        const clubSettings = await getOrCreateClubSettings(
+          currentUser.uid,
+          currentUser.displayName
+        );
+        setSettings(clubSettings);
+
+        const [tktList, txList] = await Promise.all([
+          listTickets(currentUser.uid),
+          listTransactions(currentUser.uid, 250),
+        ]);
+        setTickets(tktList);
+        setTransactions(txList);
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Gagal memuat data kasir.',
+          'error'
+        );
+      } finally {
+        setDataLoading(false);
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    if (!authReady || !user) return;
+    void loadWorkspaceData(user);
+  }, [authReady, user, loadWorkspaceData]);
+
+  const handleSignIn = async () => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
+        setAuthError(null);
+      } else {
+        setAuthError('Gagal masuk dengan Google. Silakan coba lagi.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (printerRef.current.connected) {
+      disconnectBluetoothPrinter(printerRef.current);
+      printerRef.current = EMPTY_PRINTER;
+      setPrinter(EMPTY_PRINTER);
+    }
+    await signOut(auth);
+    setCart({});
+    setTickets([]);
+    setTransactions([]);
+    setActiveReceipt(null);
+    setActiveTab('kasir');
+  };
+
+  const handleConnectPrinter = async () => {
+    try {
+      const conn = await connectBluetoothPrinter(() => {
+        printerRef.current = EMPTY_PRINTER;
+        setPrinter(EMPTY_PRINTER);
+        showToast('Koneksi printer Bluetooth terputus.', 'error');
+      });
+      printerRef.current = conn;
+      setPrinter(conn);
+      showToast(`Printer terhubung: ${conn.deviceName}`);
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      const msg = err instanceof Error ? err.message : 'Gagal menghubungkan printer.';
+      if (name === 'NotFoundError' || msg.toLowerCase().includes('cancelled')) {
+        return;
+      }
+      showToast(msg, 'error');
+    }
+  };
+
+  const handleDisconnectPrinter = () => {
+    disconnectBluetoothPrinter(printerRef.current);
+    printerRef.current = EMPTY_PRINTER;
+    setPrinter(EMPTY_PRINTER);
+    showToast('Printer diputuskan.');
+  };
+
+  const handlePrintBluetooth = async (tx: Transaction) => {
+    if (!printerRef.current.connected) {
+      await handleConnectPrinter();
+      return;
+    }
+    setPrinting(true);
+    try {
+      const bytes = await buildReceiptEscPosBytes(tx, settings);
+      await writeEscPosToPrinter(printerRef.current, bytes);
+      showToast('Struk berhasil dikirim ke printer.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal mencetak ke printer Bluetooth.',
+        'error'
+      );
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const handleTestPrint = async () => {
+    if (!printerRef.current.connected) return;
+    setPrinting(true);
+    try {
+      const bytes = await buildTestPrintEscPosBytes(settings);
+      await writeEscPosToPrinter(printerRef.current, bytes);
+      showToast('Tes cetak dikirim ke printer.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Tes cetak gagal.',
+        'error'
+      );
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const handlePrintRecap = async (recap: DailyRecapPrintData) => {
+    if (!printerRef.current.connected) return;
+    setPrinting(true);
+    try {
+      const bytes = await buildDailyRecapEscPosBytes(recap, settings);
+      await writeEscPosToPrinter(printerRef.current, bytes);
+      showToast('Laporan tutup kasir berhasil dicetak.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal mencetak laporan.',
+        'error'
+      );
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const handleDownloadPdf = async (tx: Transaction) => {
+    setPrintTarget(tx);
+    try {
+      const fileName = await downloadReceiptPdf(tx, settings);
+      showToast(`File ${fileName} berhasil diunduh.`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal membuat file PDF struk.',
+        'error'
+      );
+    }
+  };
+
+  const handleSetCartQty = (ticketId: string, qty: number) => {
+    setCart((prev) => {
+      if (qty <= 0) {
+        const next = { ...prev };
+        delete next[ticketId];
+        return next;
+      }
+      return { ...prev, [ticketId]: Math.min(SCHEMA_LIMITS.MAX_QTY_PER_ITEM, qty) };
+    });
+  };
+
+  const cartSummary = useMemo(() => {
+    let qty = 0;
+    let total = 0;
+    for (const t of tickets) {
+      const q = cart[t.id] || 0;
+      if (t.active && q > 0) {
+        qty += q;
+        total += q * t.price;
+      }
+    }
+    return { qty, total };
+  }, [tickets, cart]);
+
+  const handleLoadDefaultTickets = async () => {
+    if (!user) return;
+    setLoadingDefaults(true);
+    try {
+      const created = await seedDefaultTickets(user.uid);
+      setTickets((prev) =>
+        [...prev, ...created].sort((a, b) => a.sortOrder - b.sortOrder)
+      );
+      showToast('Daftar tiket standar berhasil dimuat.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal memuat daftar tiket.',
+        'error'
+      );
+    } finally {
+      setLoadingDefaults(false);
+    }
+  };
+
+  const handleCompletePayment = async (payload: {
+    discount: number;
+    paymentMethod: PaymentMethod;
+    amountPaid: number;
+    note: string;
+    cashierName: string;
+  }) => {
+    if (!user) return;
+    const items = tickets
+      .filter((t) => t.active && (cart[t.id] || 0) > 0)
+      .slice(0, SCHEMA_LIMITS.MAX_ITEMS_PER_TX)
+      .map((t) => ({
+        ticketId: t.id,
+        name: t.name,
+        price: t.price,
+        qty: cart[t.id],
+        subtotal: t.price * cart[t.id],
+      }));
+
+    setSubmittingTx(true);
+    try {
+      const tx = await createPoolTransaction(user.uid, {
+        cashierName: payload.cashierName,
+        items,
+        discount: payload.discount,
+        paymentMethod: payload.paymentMethod,
+        amountPaid: payload.amountPaid,
+        note: payload.note,
+      });
+      setTransactions((prev) => [tx, ...prev]);
+      setCart({});
+      setCheckoutOpen(false);
+      setReceiptMode('new');
+      setActiveReceipt(tx);
+      setPrintTarget(tx);
+      showToast(`Transaksi ${tx.receiptNo} tersimpan.`);
+    } finally {
+      setSubmittingTx(false);
+    }
+  };
+
+  const handleVoidTx = async (txId: string, reason: string) => {
+    if (!user) return;
+    await voidTransaction(user.uid, txId, reason);
+    setTransactions((prev) =>
+      prev.map((tx) =>
+        tx.id === txId
+          ? { ...tx, status: 'void', voidReason: reason, updatedAt: new Date() }
+          : tx
+      )
+    );
+    setActiveReceipt((prev) =>
+      prev && prev.id === txId
+        ? { ...prev, status: 'void', voidReason: reason, updatedAt: new Date() }
+        : prev
+    );
+    showToast('Transaksi dibatalkan.');
+  };
+
+  const handleSaveSettings = async (
+    updates: Omit<ClubSettings, 'ownerId' | 'createdAt' | 'updatedAt'>
+  ) => {
+    if (!user) return;
+    try {
+      const saved = await saveClubSettings(user.uid, updates);
+      setSettings((prev) => ({ ...prev, ...saved }));
+      showToast('Pengaturan struk disimpan.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.',
+        'error'
+      );
+    }
+  };
+
+  const handleCreateTicket = async (input: SaveTicketInput) => {
+    if (!user) return;
+    const created = await createTicket(user.uid, input);
+    setTickets((prev) =>
+      [...prev, created].sort((a, b) => a.sortOrder - b.sortOrder)
+    );
+    showToast('Tiket baru ditambahkan.');
+  };
+
+  const handleUpdateTicket = async (id: string, input: SaveTicketInput) => {
+    if (!user) return;
+    await updateTicket(user.uid, id, input);
+    setTickets((prev) =>
+      prev
+        .map((t) => (t.id === id ? { ...t, ...input } : t))
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+    );
+    showToast('Perubahan tiket disimpan.');
+  };
+
+  const handleDeleteTicket = async (id: string) => {
+    if (!user) return;
+    await deleteTicket(user.uid, id);
+    setTickets((prev) => prev.filter((t) => t.id !== id));
+    setCart((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    showToast('Tiket dihapus.');
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#F4F7FA] flex items-center justify-center">
+        <Loader2 className="w-7 h-7 animate-spin text-[#1B2A6B]" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <LoginScreen
+        loading={authLoading}
+        error={authError}
+        onSignIn={() => void handleSignIn()}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F4F7FA] text-[#0F172A]">
+      {/* Hidden thermal receipt for window.print() */}
+      <div className="print-only">
+        {printTarget && (
+          <ReceiptPaper transaction={printTarget} settings={settings} forPrint />
+        )}
+      </div>
+
+      {/* App Shell (hidden during print) */}
+      <div className="no-print min-h-screen flex flex-col">
+        {/* Top Bar: Compact 48px on mobile (<=15% cap with 56px bottom bar), 3-zone on desktop */}
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe">
+          <div className="max-w-7xl mx-auto px-4 lg:px-6 h-12 lg:h-16 flex items-center justify-between gap-3 lg:gap-8">
+            {/* Zone 1: Brand Title */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('kasir')}
+              className="flex items-center gap-2 min-w-0 flex-1 lg:flex-initial lg:shrink-0 cursor-pointer text-left"
+            >
+              <ClubLogo className="w-8 h-8 lg:w-9 lg:h-9 object-contain shrink-0" />
+              <span className="text-sm lg:text-base font-bold tracking-tight text-[#1B2A6B] whitespace-nowrap truncate min-w-0">
+                {settings.clubName}
+              </span>
+            </button>
+
+            {/* Zone 2: Desktop Navigation Links (4 concise 1-word labels) */}
+            <nav
+              aria-label="Navigasi utama"
+              className="hidden lg:flex items-center gap-6"
+            >
+              {NAV_ITEMS.map(({ id, label }) => {
+                const active = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setActiveTab(id)}
+                    className={`py-1.5 text-sm font-semibold border-b-2 transition whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'border-[#1B2A6B] text-[#1B2A6B]'
+                        : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Zone 3: Single contextual primary action */}
+            <div className="flex items-center shrink-0">
+              {activeTab === 'kasir' && cartSummary.qty > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setCheckoutOpen(true)}
+                  className="lg:hidden min-h-[36px] px-3 rounded-lg bg-[#1B2A6B] text-white text-xs font-semibold font-mono tabular-nums whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Bayar {formatRupiah(cartSummary.total)}
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (printer.connected) {
+                    setActiveTab('pengaturan');
+                  } else {
+                    void handleConnectPrinter();
+                  }
+                }}
+                className={`${
+                  activeTab === 'kasir' && cartSummary.qty > 0 ? 'hidden lg:inline-flex' : 'inline-flex'
+                } min-h-[36px] lg:min-h-[40px] px-3 lg:px-4 rounded-xl text-xs font-semibold items-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer ${
+                  printer.connected
+                    ? 'bg-[#E0F2FE] text-[#0369A1] hover:bg-[#BAE6FD]'
+                    : 'bg-[#F1F5F9] text-[#1B2A6B] hover:bg-slate-200'
+                }`}
+              >
+                <Bluetooth className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">
+                  {printer.connected ? printer.deviceName || 'Printer Aktif' : 'Hubungkan Printer'}
+                </span>
+                <span className="sm:hidden">
+                  {printer.connected ? 'Terhubung' : 'Printer'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Main Content */}
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 lg:px-6 pt-4 pb-20 lg:py-6">
+          {dataLoading ? (
+            <div className="py-20 flex flex-col items-center justify-center gap-3 text-sm text-[#475569]">
+              <Loader2 className="w-6 h-6 animate-spin text-[#1B2A6B]" />
+              <span>Memuat data Bojong Sporting Club...</span>
+            </div>
+          ) : (
+            <>
+              {activeTab === 'kasir' && (
+                <CashierView
+                  tickets={tickets}
+                  settings={settings}
+                  cart={cart}
+                  checkoutOpen={checkoutOpen}
+                  submitting={submittingTx}
+                  onSetCartQty={handleSetCartQty}
+                  onClearCart={() => setCart({})}
+                  onOpenCheckout={() => setCheckoutOpen(true)}
+                  onCloseCheckout={() => setCheckoutOpen(false)}
+                  onLoadDefaultTickets={handleLoadDefaultTickets}
+                  loadingDefaults={loadingDefaults}
+                  onCompletePayment={handleCompletePayment}
+                />
+              )}
+
+              {activeTab === 'riwayat' && (
+                <HistoryView
+                  transactions={transactions}
+                  loading={dataLoading}
+                  onRefresh={async () => {
+                    if (!user) return;
+                    setDataLoading(true);
+                    try {
+                      const list = await listTransactions(user.uid, 250);
+                      setTransactions(list);
+                    } finally {
+                      setDataLoading(false);
+                    }
+                  }}
+                  onSelectTransaction={(tx) => {
+                    setReceiptMode('history');
+                    setActiveReceipt(tx);
+                    setPrintTarget(tx);
+                  }}
+                />
+              )}
+
+              {activeTab === 'rekap' && (
+                <RecapView
+                  transactions={transactions}
+                  printerConnected={printer.connected}
+                  printing={printing}
+                  onPrintRecap={handlePrintRecap}
+                />
+              )}
+
+              {activeTab === 'pengaturan' && (
+                <SettingsView
+                  userEmail={user.email}
+                  settings={settings}
+                  tickets={tickets}
+                  printerConnected={printer.connected}
+                  printerName={printer.deviceName}
+                  printing={printing}
+                  onConnectPrinter={handleConnectPrinter}
+                  onDisconnectPrinter={handleDisconnectPrinter}
+                  onTestPrint={handleTestPrint}
+                  onSaveSettings={handleSaveSettings}
+                  onCreateTicket={handleCreateTicket}
+                  onUpdateTicket={handleUpdateTicket}
+                  onDeleteTicket={handleDeleteTicket}
+                  onLoadDefaultTickets={handleLoadDefaultTickets}
+                  loadingDefaults={loadingDefaults}
+                  onSignOut={handleSignOut}
+                />
+              )}
+            </>
+          )}
+        </main>
+
+        {/* Mobile Bottom Tab Bar (56px compact = 104px total sticky chrome) */}
+        <nav
+          aria-label="Navigasi bawah"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+        >
+          <div className="grid grid-cols-4 h-14">
+            {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveTab(id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition cursor-pointer ${
+                    active ? 'text-[#1B2A6B]' : 'text-[#64748B]'
+                  }`}
+                >
+                  <Icon className={`w-5 h-5 ${active ? 'stroke-[2.4]' : 'stroke-[1.8]'}`} />
+                  <span className="whitespace-nowrap">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </div>
+
+      {/* Receipt Preview & Print Modal */}
+      {activeReceipt && (
+        <ReceiptModal
+          transaction={activeReceipt}
+          settings={settings}
+          printerConnected={printer.connected}
+          printerName={printer.deviceName}
+          printing={printing}
+          onClose={() => setActiveReceipt(null)}
+          onPrintBluetooth={handlePrintBluetooth}
+          onConnectPrinter={handleConnectPrinter}
+          onDownloadPdf={handleDownloadPdf}
+          onVoidTransaction={receiptMode === 'history' ? handleVoidTx : undefined}
+          primaryCtaLabel={receiptMode === 'new' ? 'Transaksi Baru' : 'Tutup'}
+        />
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="no-print fixed top-16 lg:top-20 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2rem)] max-w-sm pointer-events-none">
+          <div
+            className={`rounded-xl px-4 py-3 text-sm font-medium shadow-lg text-center ${
+              toast.kind === 'error'
+                ? 'bg-[#991B1B] text-white'
+                : 'bg-[#0F172A] text-white'
+            }`}
+          >
+            {toast.text}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <CashierApp />
+    </ErrorBoundary>
+  );
+}

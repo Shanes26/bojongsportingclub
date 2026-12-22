@@ -1,0 +1,6 @@
+{
+  "name": "Bojong Sporting Club - Kasir Tiket",
+  "description": "Aplikasi kasir tiket kolam renang mobile-first untuk Bojong Sporting Club dengan dukungan cetak struk printer thermal Bluetooth portable (58mm/80mm).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,268 @@
+{
+  "entities": {
+    "ClubSettings": {
+      "title": "ClubSettings",
+      "description": "Pengaturan identitas struk, nama kasir default, dan preferensi printer thermal untuk Bojong Sporting Club.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pemilik akun Google."
+        },
+        "clubName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Nama klub / kolam renang pada header struk."
+        },
+        "clubSubtitle": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Subjudul singkat pada struk."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Alamat lokasi kolam renang."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Nomor telepon atau WhatsApp klub."
+        },
+        "footerNote": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Pesan penutup pada bagian bawah struk."
+        },
+        "defaultCashierName": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Nama kasir default."
+        },
+        "paperWidth": {
+          "type": "string",
+          "enum": ["58", "80"],
+          "description": "Lebar kertas thermal dalam milimeter (58 atau 80)."
+        },
+        "printLogo": {
+          "type": "boolean",
+          "description": "Apakah logo Bojong Sporting Club dicetak pada struk."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat pengaturan dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat pengaturan diperbarui."
+        }
+      },
+      "required": [
+        "ownerId",
+        "clubName",
+        "clubSubtitle",
+        "address",
+        "phone",
+        "footerNote",
+        "defaultCashierName",
+        "paperWidth",
+        "printLogo",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TicketItem": {
+      "title": "TicketItem",
+      "description": "Daftar jenis tiket kolam renang atau sewa perlengkapan yang dijual di loket.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "price": {
+          "type": "number",
+          "description": "Harga satuan dalam Rupiah (0..10000000)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["tiket", "sewa", "paket"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "description",
+        "price",
+        "category",
+        "active",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyCounter": {
+      "title": "DailyCounter",
+      "description": "Nomor urut struk harian yang di-update secara atomik saat transaksi dibuat.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "lastSeq": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "dateKey", "lastSeq", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Transaksi pembayaran tiket kolam renang beserta item yang dibeli.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "receiptNo": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^BSC-[0-9]{8}-[0-9]{3,6}$"
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "cashierName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "items": {
+          "type": "array",
+          "description": "Daftar item pada struk (maksimal 20 item)."
+        },
+        "totalQty": {
+          "type": "number"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "discount": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["tunai", "qris", "transfer"]
+        },
+        "amountPaid": {
+          "type": "number"
+        },
+        "changeAmount": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["paid", "void"]
+        },
+        "voidReason": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "receiptNo",
+        "dateKey",
+        "cashierName",
+        "items",
+        "totalQty",
+        "subtotal",
+        "discount",
+        "total",
+        "paymentMethod",
+        "amountPaid",
+        "changeAmount",
+        "note",
+        "status",
+        "voidReason",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/ClubSettings" },
+      "description": "Pengaturan klub dan preferensi printer milik pengguna."
+    },
+    "/users/{userId}/tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/TicketItem" },
+      "description": "Katalog tiket dan sewa perlengkapan kolam renang milik pengguna."
+    },
+    "/users/{userId}/counters/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyCounter" },
+      "description": "Penghitung nomor urut struk harian per pengguna."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Riwayat transaksi penjualan tiket kolam renang milik pengguna."
+    }
+  }
+}

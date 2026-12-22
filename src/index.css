@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-bsc-navy: #1B2A6B;
+  --color-bsc-navy-dark: #131E4F;
+  --color-bsc-pool: #0284C7;
+  --color-bsc-pool-light: #E0F2FE;
+  --color-bsc-red: #C81E1E;
+  --color-bsc-gold: #CA8A04;
+  --color-bsc-canvas: #F4F7FA;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #F4F7FA;
+    color: #0F172A;
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Thermal receipt serrated edge look */
+.receipt-paper {
+  background-color: #FFFFFF;
+  font-family: var(--font-mono);
+  color: #111827;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Thermal 58mm/80mm Print Styles */
+@media print {
+  @page {
+    margin: 0;
+    size: auto;
+  }
+
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-receipt-58 {
+    width: 58mm !important;
+    max-width: 58mm !important;
+    padding: 3mm 2.5mm !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    font-family: var(--font-mono) !important;
+    font-size: 10px !important;
+    line-height: 1.35 !important;
+    color: #000000 !important;
+  }
+
+  .print-receipt-80 {
+    width: 80mm !important;
+    max-width: 80mm !important;
+    padding: 4mm 4mm !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    font-family: var(--font-mono) !important;
+    font-size: 11px !important;
+    line-height: 1.4 !important;
+    color: #000000 !important;
+  }
+}
+
+.print-only {
+  display: none;
+}
