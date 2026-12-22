@@ -146,17 +146,68 @@ function CashierApp() {
 
   useEffect(() => {
     let active = true;
-    getRedirectResult(auth).catch((err: unknown) => {
-      if (!active) return;
-      const formatted = formatAuthError(err);
-      if (formatted) setAuthError(formatted);
-      console.error('Google Redirect Sign-In error:', err);
-    });
+    const redirectKey = 'bsc_redirect_pending';
+    const wasRedirectPending = (() => {
+      try {
+        return window.sessionStorage.getItem(redirectKey) === '1';
+      } catch {
+        return false;
+      }
+    })();
+
+    const clearRedirectFlag = () => {
+      try {
+        window.sessionStorage.removeItem(redirectKey);
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
+    const redirectPromise = getRedirectResult(auth)
+      .then((result) => {
+        if (!active) return null;
+        if (result?.user) {
+          clearRedirectFlag();
+          setUser(result.user);
+          return result.user;
+        }
+        return null;
+      })
+      .catch((err: unknown) => {
+        if (!active) return null;
+        clearRedirectFlag();
+        const formatted = formatAuthError(err);
+        if (formatted) setAuthError(formatted);
+        console.error('Google Redirect Sign-In error:', err);
+        return null;
+      });
 
     const unsub = onAuthStateChanged(auth, (u) => {
-      setUser(u);
-      setAuthReady(true);
+      if (!active) return;
+      if (u) {
+        clearRedirectFlag();
+        setUser(u);
+        setAuthReady(true);
+        return;
+      }
+      // Wait for redirect result before falling back to login screen
+      void redirectPromise.then((redirectUser) => {
+        if (!active) return;
+        if (redirectUser) {
+          setUser(redirectUser);
+        } else {
+          setUser(null);
+          if (wasRedirectPending) {
+            clearRedirectFlag();
+            setAuthError(
+              'Sesi login tidak tersimpan karena browser membatasi penyimpanan lintas domain saat pengalihan halaman. Aktifkan/izinkan popup di browser untuk situs ini, lalu klik Masuk dengan Google lagi (atau gunakan browser Chrome/Safari biasa).'
+            );
+          }
+        }
+        setAuthReady(true);
+      });
     });
+
     return () => {
       active = false;
       unsub();
@@ -220,9 +271,19 @@ function CashierApp() {
 
       if (isPopupBlocked && isStandalone) {
         try {
+          try {
+            window.sessionStorage.setItem('bsc_redirect_pending', '1');
+          } catch {
+            // Ignore storage errors
+          }
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectErr: unknown) {
+          try {
+            window.sessionStorage.removeItem('bsc_redirect_pending');
+          } catch {
+            // Ignore storage errors
+          }
           setAuthError(formatAuthError(redirectErr));
           console.error('Google Redirect fallback error:', redirectErr);
           return;
