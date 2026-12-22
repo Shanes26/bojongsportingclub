@@ -153,13 +153,41 @@ function CashierApp() {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch (err) {
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
       const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
+
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        msg.includes('popup-closed-by-user') ||
+        msg.includes('cancelled-popup-request')
+      ) {
         setAuthError(null);
+      } else if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setAuthError(
+          `Domain "${host}" belum diizinkan untuk login Google. Tambahkan domain ini di Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+        setAuthError(
+          'Jendela login Google diblokir oleh browser. Izinkan popup untuk situs ini lalu coba lagi.'
+        );
+      } else if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+        setAuthError('Koneksi internet bermasalah saat mencoba login. Silakan coba lagi.');
+      } else if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
+        setAuthError('Metode login Google belum diaktifkan di Firebase Console.');
       } else {
-        setAuthError('Gagal masuk dengan Google. Silakan coba lagi.');
+        setAuthError(
+          code
+            ? `Gagal masuk dengan Google (${code}). Silakan coba lagi.`
+            : 'Gagal masuk dengan Google. Silakan coba lagi.'
+        );
       }
+      console.error('Google Sign-In error:', err);
     } finally {
       setAuthLoading(false);
     }
