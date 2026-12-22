@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   BarChart3,
   Bluetooth,
@@ -104,16 +111,58 @@ function CashierApp() {
     toastTimer.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
 
+  const formatAuthError = useCallback((err: unknown): string | null => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    const msg = err instanceof Error ? err.message : '';
+
+    if (
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/cancelled-popup-request' ||
+      msg.includes('popup-closed-by-user') ||
+      msg.includes('cancelled-popup-request')
+    ) {
+      return null;
+    }
+    if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      return `Domain "${host}" belum diizinkan untuk login Google. Tambahkan domain ini di Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
+    if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+      return 'Jendela login Google diblokir oleh browser. Izinkan popup untuk situs ini lalu coba lagi.';
+    }
+    if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+      return 'Koneksi internet bermasalah saat mencoba login. Silakan coba lagi.';
+    }
+    if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
+      return 'Metode login Google belum diaktifkan di Firebase Console.';
+    }
+    return code
+      ? `Gagal masuk dengan Google (${code}). Silakan coba lagi.`
+      : 'Gagal masuk dengan Google. Silakan coba lagi.';
+  }, []);
+
   useEffect(() => {
+    let active = true;
+    getRedirectResult(auth).catch((err: unknown) => {
+      if (!active) return;
+      const formatted = formatAuthError(err);
+      if (formatted) setAuthError(formatted);
+      console.error('Google Redirect Sign-In error:', err);
+    });
+
     const unsub = onAuthStateChanged(auth, (u) => {
       setUser(u);
       setAuthReady(true);
     });
     return () => {
+      active = false;
       unsub();
       if (toastTimer.current) window.clearTimeout(toastTimer.current);
     };
-  }, []);
+  }, [formatAuthError]);
 
   const loadWorkspaceData = useCallback(
     async (currentUser: User) => {
@@ -159,34 +208,28 @@ function CashierApp() {
           ? String((err as { code?: unknown }).code || '')
           : '';
       const msg = err instanceof Error ? err.message : '';
+      const isPopupBlocked =
+        code === 'auth/popup-blocked' || msg.includes('popup-blocked');
+      const isStandalone = (() => {
+        try {
+          return window.self === window.top;
+        } catch {
+          return false;
+        }
+      })();
 
-      if (
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request' ||
-        msg.includes('popup-closed-by-user') ||
-        msg.includes('cancelled-popup-request')
-      ) {
-        setAuthError(null);
-      } else if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
-        const host = typeof window !== 'undefined' ? window.location.hostname : '';
-        setAuthError(
-          `Domain "${host}" belum diizinkan untuk login Google. Tambahkan domain ini di Firebase Console → Authentication → Settings → Authorized domains.`
-        );
-      } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
-        setAuthError(
-          'Jendela login Google diblokir oleh browser. Izinkan popup untuk situs ini lalu coba lagi.'
-        );
-      } else if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
-        setAuthError('Koneksi internet bermasalah saat mencoba login. Silakan coba lagi.');
-      } else if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
-        setAuthError('Metode login Google belum diaktifkan di Firebase Console.');
-      } else {
-        setAuthError(
-          code
-            ? `Gagal masuk dengan Google (${code}). Silakan coba lagi.`
-            : 'Gagal masuk dengan Google. Silakan coba lagi.'
-        );
+      if (isPopupBlocked && isStandalone) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr: unknown) {
+          setAuthError(formatAuthError(redirectErr));
+          console.error('Google Redirect fallback error:', redirectErr);
+          return;
+        }
       }
+
+      setAuthError(formatAuthError(err));
       console.error('Google Sign-In error:', err);
     } finally {
       setAuthLoading(false);
