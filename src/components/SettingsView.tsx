@@ -25,6 +25,7 @@ import { getTicketColorTheme } from '../utils/ticketColors';
 
 interface SettingsViewProps {
   userEmail: string | null;
+  isLocalMode?: boolean;
   settings: ClubSettings;
   tickets: TicketItem[];
   printerConnected: boolean;
@@ -44,6 +45,7 @@ interface SettingsViewProps {
 
 export function SettingsView({
   userEmail,
+  isLocalMode = false,
   settings,
   tickets,
   printerConnected,
@@ -349,9 +351,11 @@ export function SettingsView({
         {/* Account Section */}
         <section className="bg-white rounded-2xl border border-slate-200 p-5 flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-xs text-[#64748B]">Akun Terhubung</div>
+            <div className="text-xs text-[#64748B]">
+              {isLocalMode ? 'Penyimpanan Aktif' : 'Akun Terhubung'}
+            </div>
             <div className="text-sm font-semibold text-[#0F172A] truncate">
-              {userEmail || 'Pengguna Google'}
+              {isLocalMode ? 'Mode Lokal (di perangkat ini)' : userEmail || 'Pengguna Google'}
             </div>
           </div>
           <button
@@ -360,7 +364,7 @@ export function SettingsView({
             className="min-h-[44px] px-4 rounded-xl border border-red-200 text-[#B91C1C] text-sm font-medium inline-flex items-center gap-2 hover:bg-red-50 shrink-0 cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
-            Keluar
+            {isLocalMode ? 'Kembali' : 'Keluar'}
           </button>
         </section>
       </div>

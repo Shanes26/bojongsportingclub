@@ -38,6 +38,20 @@ import {
   updateTicket,
   voidTransaction,
 } from './lib/firestoreService';
+import {
+  isLocalModeEnabled,
+  localCreateTicket,
+  localCreateTransaction,
+  localDeleteTicket,
+  localGetOrCreateSettings,
+  localListTickets,
+  localListTransactions,
+  localSaveSettings,
+  localSeedDefaultTickets,
+  localUpdateTicket,
+  localVoidTransaction,
+  setLocalModeEnabled,
+} from './lib/localStore';
 import { downloadReceiptPdf } from './lib/receiptPdf';
 import {
   buildDailyRecapEscPosBytes,
@@ -77,6 +91,7 @@ const EMPTY_PRINTER: PrinterConnectionState = {
 function CashierApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [isLocalMode, setIsLocalMode] = useState<boolean>(() => isLocalModeEnabled());
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -244,9 +259,31 @@ function CashierApp() {
   );
 
   useEffect(() => {
-    if (!authReady || !user) return;
-    void loadWorkspaceData(user);
-  }, [authReady, user, loadWorkspaceData]);
+    if (!authReady) return;
+    if (user) {
+      if (isLocalMode) {
+        setLocalModeEnabled(false);
+        setIsLocalMode(false);
+      }
+      void loadWorkspaceData(user);
+      return;
+    }
+    if (isLocalMode) {
+      setSettings(localGetOrCreateSettings());
+      setTickets(localListTickets());
+      setTransactions(localListTransactions());
+    }
+  }, [authReady, user, isLocalMode, loadWorkspaceData]);
+
+  const handleUseLocalMode = () => {
+    setLocalModeEnabled(true);
+    setAuthError(null);
+    setIsLocalMode(true);
+    setSettings(localGetOrCreateSettings());
+    setTickets(localListTickets());
+    setTransactions(localListTransactions());
+    showToast('Masuk Mode Lokal (data disimpan di perangkat ini).');
+  };
 
   const handleSignIn = async () => {
     setAuthLoading(true);
@@ -303,7 +340,12 @@ function CashierApp() {
       printerRef.current = EMPTY_PRINTER;
       setPrinter(EMPTY_PRINTER);
     }
-    await signOut(auth);
+    if (isLocalMode) {
+      setLocalModeEnabled(false);
+      setIsLocalMode(false);
+    } else {
+      await signOut(auth);
+    }
     setCart({});
     setTickets([]);
     setTransactions([]);
@@ -430,6 +472,19 @@ function CashierApp() {
   }, [tickets, cart]);
 
   const handleLoadDefaultTickets = async () => {
+    if (isLocalMode) {
+      setLoadingDefaults(true);
+      try {
+        const created = localSeedDefaultTickets();
+        setTickets((prev) =>
+          [...prev, ...created].sort((a, b) => a.sortOrder - b.sortOrder)
+        );
+        showToast('Daftar tiket standar berhasil dimuat.');
+      } finally {
+        setLoadingDefaults(false);
+      }
+      return;
+    }
     if (!user) return;
     setLoadingDefaults(true);
     try {
@@ -455,7 +510,6 @@ function CashierApp() {
     note: string;
     cashierName: string;
   }) => {
-    if (!user) return;
     const items = tickets
       .filter((t) => t.active && (cart[t.id] || 0) > 0)
       .slice(0, SCHEMA_LIMITS.MAX_ITEMS_PER_TX)
@@ -467,6 +521,31 @@ function CashierApp() {
         subtotal: t.price * cart[t.id],
       }));
 
+    if (isLocalMode) {
+      setSubmittingTx(true);
+      try {
+        const tx = localCreateTransaction({
+          cashierName: payload.cashierName,
+          items,
+          discount: payload.discount,
+          paymentMethod: payload.paymentMethod,
+          amountPaid: payload.amountPaid,
+          note: payload.note,
+        });
+        setTransactions((prev) => [tx, ...prev]);
+        setCart({});
+        setCheckoutOpen(false);
+        setReceiptMode('new');
+        setActiveReceipt(tx);
+        setPrintTarget(tx);
+        showToast(`Transaksi ${tx.receiptNo} tersimpan.`);
+      } finally {
+        setSubmittingTx(false);
+      }
+      return;
+    }
+
+    if (!user) return;
     setSubmittingTx(true);
     try {
       const tx = await createPoolTransaction(user.uid, {
@@ -490,8 +569,12 @@ function CashierApp() {
   };
 
   const handleVoidTx = async (txId: string, reason: string) => {
-    if (!user) return;
-    await voidTransaction(user.uid, txId, reason);
+    if (isLocalMode) {
+      localVoidTransaction(txId, reason);
+    } else {
+      if (!user) return;
+      await voidTransaction(user.uid, txId, reason);
+    }
     setTransactions((prev) =>
       prev.map((tx) =>
         tx.id === txId
@@ -510,6 +593,12 @@ function CashierApp() {
   const handleSaveSettings = async (
     updates: Omit<ClubSettings, 'ownerId' | 'createdAt' | 'updatedAt'>
   ) => {
+    if (isLocalMode) {
+      const saved = localSaveSettings(updates);
+      setSettings((prev) => ({ ...prev, ...saved }));
+      showToast('Pengaturan struk disimpan di perangkat ini.');
+      return;
+    }
     if (!user) return;
     try {
       const saved = await saveClubSettings(user.uid, updates);
@@ -524,8 +613,12 @@ function CashierApp() {
   };
 
   const handleCreateTicket = async (input: SaveTicketInput) => {
-    if (!user) return;
-    const created = await createTicket(user.uid, input);
+    const created = isLocalMode
+      ? localCreateTicket(input)
+      : user
+        ? await createTicket(user.uid, input)
+        : null;
+    if (!created) return;
     setTickets((prev) =>
       [...prev, created].sort((a, b) => a.sortOrder - b.sortOrder)
     );
@@ -533,8 +626,12 @@ function CashierApp() {
   };
 
   const handleUpdateTicket = async (id: string, input: SaveTicketInput) => {
-    if (!user) return;
-    await updateTicket(user.uid, id, input);
+    if (isLocalMode) {
+      localUpdateTicket(id, input);
+    } else {
+      if (!user) return;
+      await updateTicket(user.uid, id, input);
+    }
     setTickets((prev) =>
       prev
         .map((t) => (t.id === id ? { ...t, ...input } : t))
@@ -544,8 +641,12 @@ function CashierApp() {
   };
 
   const handleDeleteTicket = async (id: string) => {
-    if (!user) return;
-    await deleteTicket(user.uid, id);
+    if (isLocalMode) {
+      localDeleteTicket(id);
+    } else {
+      if (!user) return;
+      await deleteTicket(user.uid, id);
+    }
     setTickets((prev) => prev.filter((t) => t.id !== id));
     setCart((prev) => {
       const next = { ...prev };
@@ -563,12 +664,13 @@ function CashierApp() {
     );
   }
 
-  if (!user) {
+  if (!user && !isLocalMode) {
     return (
       <LoginScreen
         loading={authLoading}
         error={authError}
         onSignIn={() => void handleSignIn()}
+        onUseLocalMode={handleUseLocalMode}
       />
     );
   }
@@ -695,6 +797,10 @@ function CashierApp() {
                   transactions={transactions}
                   loading={dataLoading}
                   onRefresh={async () => {
+                    if (isLocalMode) {
+                      setTransactions(localListTransactions());
+                      return;
+                    }
                     if (!user) return;
                     setDataLoading(true);
                     try {
@@ -723,7 +829,8 @@ function CashierApp() {
 
               {activeTab === 'pengaturan' && (
                 <SettingsView
-                  userEmail={user.email}
+                  userEmail={user?.email || null}
+                  isLocalMode={isLocalMode}
                   settings={settings}
                   tickets={tickets}
                   printerConnected={printer.connected}

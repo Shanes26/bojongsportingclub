@@ -1,13 +1,14 @@
-import { Bluetooth, FileText, Loader2, LogIn, Receipt } from 'lucide-react';
+import { Bluetooth, FileText, Loader2, LogIn, Receipt, Smartphone } from 'lucide-react';
 import { ClubLogo } from './ClubLogo';
 
 interface LoginScreenProps {
   loading: boolean;
   error: string | null;
   onSignIn: () => void;
+  onUseLocalMode: () => void;
 }
 
-export function LoginScreen({ loading, error, onSignIn }: LoginScreenProps) {
+export function LoginScreen({ loading, error, onSignIn, onUseLocalMode }: LoginScreenProps) {
   return (
     <div className="min-h-screen bg-[#F4F7FA] flex flex-col justify-center items-center px-5 py-10">
       <div className="w-full max-w-md lg:max-w-4xl bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-2">
@@ -73,8 +74,18 @@ export function LoginScreen({ loading, error, onSignIn }: LoginScreenProps) {
             )}
           </button>
 
+          <button
+            type="button"
+            disabled={loading}
+            onClick={onUseLocalMode}
+            className="mt-2.5 w-full min-h-[48px] px-5 py-2.5 rounded-xl border border-slate-300 bg-white text-[#1B2A6B] text-sm font-semibold flex items-center justify-center gap-2 hover:bg-slate-50 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
+          >
+            <Smartphone className="w-4 h-4" />
+            Masuk Mode Lokal (Simpan di HP)
+          </button>
+
           <p className="mt-4 text-center text-xs text-[#64748B]">
-            Dirancang khusus untuk smartphone Android dan printer struk portable.
+            Mode Lokal menyimpan transaksi langsung di perangkat tanpa login Google.
           </p>
         </div>
       </div>
