@@ -609,7 +609,7 @@ export function CashierView({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-5 py-4 pb-safe space-y-4">
+            <div className="flex-1 overflow-y-auto px-5 pt-4 pb-safe-sheet space-y-4">
               {/* Compact summary */}
               <div className="rounded-2xl bg-[#F8FAFC] p-3.5 space-y-1.5 text-xs tabular-nums">
                 {cartItems.map((item) => (

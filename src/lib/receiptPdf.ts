@@ -3,27 +3,84 @@ import {
   CLUB_LOGO_PATH,
   ClubSettings,
   PAYMENT_LABELS,
+  PaymentMethod,
   Transaction,
 } from '../types/pos';
-import { formatDateTimeID, formatNumber, formatRupiah } from '../utils/format';
+import {
+  formatDateTimeID,
+  formatLongDateID,
+  formatNumber,
+  formatRupiah,
+} from '../utils/format';
+import { DailyRecapPrintData } from './thermalPrinter';
 
-let cachedLogoDataUrl: string | null = null;
-let cachedLogoAspect = 1;
-
-async function loadGrayscaleLogoDataUrl(): Promise<{
+interface CachedLogo {
+  key: string;
   dataUrl: string;
   aspect: number;
-} | null> {
-  if (cachedLogoDataUrl) {
-    return { dataUrl: cachedLogoDataUrl, aspect: cachedLogoAspect };
+}
+
+let cachedGrayLogo: CachedLogo | null = null;
+let cachedColorLogo: CachedLogo | null = null;
+
+function txTimestampMillis(tx: Transaction): number {
+  const c = tx.createdAt;
+  if (!c) return 0;
+  if (c instanceof Date) return c.getTime();
+  if (typeof c === 'object' && 'toMillis' in c && typeof c.toMillis === 'function') {
+    return c.toMillis();
   }
+  if (typeof c === 'object' && 'toDate' in c && typeof c.toDate === 'function') {
+    return c.toDate().getTime();
+  }
+  return 0;
+}
+
+function formatTimeShortID(val: Transaction['createdAt']): string {
+  const ms = val
+    ? val instanceof Date
+      ? val.getTime()
+      : 'toDate' in val && typeof val.toDate === 'function'
+        ? val.toDate().getTime()
+        : 0
+    : 0;
+  if (!ms) return '-';
+  return new Date(ms).toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function triggerBlobDownload(doc: jsPDF, fileName: string): void {
+  const blob = doc.output('blob');
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+async function loadLogoDataUrl(
+  logoUrl: string | null | undefined,
+  grayscale: boolean
+): Promise<{ dataUrl: string; aspect: number } | null> {
+  const key = logoUrl || CLUB_LOGO_PATH;
+  const cached = grayscale ? cachedGrayLogo : cachedColorLogo;
+  if (cached && cached.key === key) {
+    return { dataUrl: cached.dataUrl, aspect: cached.aspect };
+  }
+
   try {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve();
       img.onerror = () => reject(new Error('Logo gagal dimuat'));
-      img.src = CLUB_LOGO_PATH;
+      img.src = key;
     });
 
     const w = Math.min(320, img.naturalWidth || 240);
@@ -40,20 +97,30 @@ async function loadGrayscaleLogoDataUrl(): Promise<{
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
 
-    // Subtle grayscale for authentic thermal look
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const data = imgData.data;
-    for (let i = 0; i < data.length; i += 4) {
-      const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
-      data[i] = lum;
-      data[i + 1] = lum;
-      data[i + 2] = lum;
+    if (grayscale) {
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const data = imgData.data;
+      for (let i = 0; i < data.length; i += 4) {
+        const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+        data[i] = lum;
+        data[i + 1] = lum;
+        data[i + 2] = lum;
+      }
+      ctx.putImageData(imgData, 0, 0);
     }
-    ctx.putImageData(imgData, 0, 0);
 
-    cachedLogoDataUrl = canvas.toDataURL('image/jpeg', 0.9);
-    cachedLogoAspect = aspect;
-    return { dataUrl: cachedLogoDataUrl, aspect };
+    const result: CachedLogo = {
+      key,
+      dataUrl: canvas.toDataURL('image/jpeg', 0.9),
+      aspect,
+    };
+
+    if (grayscale) {
+      cachedGrayLogo = result;
+    } else {
+      cachedColorLogo = result;
+    }
+    return { dataUrl: result.dataUrl, aspect: result.aspect };
   } catch {
     return null;
   }
@@ -238,13 +305,13 @@ function drawReceiptContent(
 
 export async function downloadReceiptPdf(
   tx: Transaction,
-  settings: ClubSettings
+  settings: ClubSettings,
+  logoUrl?: string | null
 ): Promise<string> {
   const is80 = settings.paperWidth === '80';
   const pageW = is80 ? 80 : 58;
-  const logo = settings.printLogo ? await loadGrayscaleLogoDataUrl() : null;
+  const logo = settings.printLogo ? await loadLogoDataUrl(logoUrl, true) : null;
 
-  // Pass 1: measure exact required roll height
   const measureDoc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -252,7 +319,6 @@ export async function downloadReceiptPdf(
   });
   const totalHeight = Math.max(70, Math.ceil(drawReceiptContent(measureDoc, tx, settings, logo, true)));
 
-  // Pass 2: render final PDF sized precisely to thermal paper width & height
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -262,16 +328,342 @@ export async function downloadReceiptPdf(
   drawReceiptContent(doc, tx, settings, logo, false);
 
   const fileName = `struk-${tx.receiptNo}.pdf`;
-  const blob = doc.output('blob');
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  link.rel = 'noopener';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  triggerBlobDownload(doc, fileName);
+  return fileName;
+}
 
+export async function downloadAllReceiptsPdf(
+  transactions: Transaction[],
+  settings: ClubSettings,
+  dateKey: string,
+  logoUrl?: string | null
+): Promise<string> {
+  if (transactions.length === 0) {
+    throw new Error('Tidak ada transaksi pada tanggal ini.');
+  }
+
+  const ordered = [...transactions].sort(
+    (a, b) => txTimestampMillis(a) - txTimestampMillis(b)
+  );
+  const is80 = settings.paperWidth === '80';
+  const pageW = is80 ? 80 : 58;
+  const logo = settings.printLogo ? await loadLogoDataUrl(logoUrl, true) : null;
+
+  const measureDoc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [pageW, 400],
+  });
+
+  const heights = ordered.map((tx) =>
+    Math.max(70, Math.ceil(drawReceiptContent(measureDoc, tx, settings, logo, true)))
+  );
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [pageW, heights[0]],
+  });
+
+  ordered.forEach((tx, index) => {
+    if (index > 0) {
+      doc.addPage([pageW, heights[index]], 'portrait');
+    }
+    doc.setTextColor(17, 24, 39);
+    drawReceiptContent(doc, tx, settings, logo, false);
+  });
+
+  const fileName = `semua-struk-BSC-${dateKey}.pdf`;
+  triggerBlobDownload(doc, fileName);
+  return fileName;
+}
+
+export async function downloadDailyReportPdf(
+  recap: DailyRecapPrintData,
+  transactions: Transaction[],
+  settings: ClubSettings,
+  logoUrl?: string | null
+): Promise<string> {
+  const ordered = [...transactions].sort(
+    (a, b) => txTimestampMillis(a) - txTimestampMillis(b)
+  );
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  const pageW = 210;
+  const pageH = 297;
+  const marginX = 14;
+  const contentW = pageW - marginX * 2;
+  const bottomLimit = pageH - 18;
+  let y = 14;
+
+  const logo = await loadLogoDataUrl(logoUrl, false);
+
+  // Header brand block
+  let textStartX = marginX;
+  if (logo) {
+    const logoW = 18;
+    const logoH = Math.min(20, logoW * logo.aspect);
+    doc.addImage(logo.dataUrl, 'JPEG', marginX, y, logoW, logoH);
+    textStartX = marginX + logoW + 5;
+  }
+
+  doc.setTextColor(27, 42, 107); // #1B2A6B
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(16);
+  doc.text(settings.clubName.toUpperCase(), textStartX, y + 6);
+
+  doc.setTextColor(71, 85, 105);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  const subParts = [settings.clubSubtitle, settings.address, settings.phone ? `Telp/WA: ${settings.phone}` : '']
+    .filter(Boolean)
+    .join('  •  ');
+  if (subParts) {
+    const subLines = doc.splitTextToSize(subParts, contentW - (textStartX - marginX)) as string[];
+    doc.text(subLines.slice(0, 2), textStartX, y + 11.5);
+  }
+
+  // Right report title badge
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text('LAPORAN HARIAN KASIR', pageW - marginX, y + 6, { align: 'right' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(formatLongDateID(recap.dateKey), pageW - marginX, y + 11.5, { align: 'right' });
+
+  y += 22;
+  doc.setDrawColor(27, 42, 107);
+  doc.setLineWidth(0.7);
+  doc.line(marginX, y, pageW - marginX, y);
+  y += 6;
+
+  // KPI cards (4 columns)
+  const gap = 3;
+  const kpiW = (contentW - gap * 3) / 4;
+  const kpiH = 19;
+
+  const drawKpi = (
+    idx: number,
+    label: string,
+    value: string,
+    variant: 'primary' | 'default' | 'danger'
+  ) => {
+    const x = marginX + idx * (kpiW + gap);
+    if (variant === 'primary') {
+      doc.setFillColor(27, 42, 107);
+      doc.roundedRect(x, y, kpiW, kpiH, 2, 2, 'F');
+      doc.setTextColor(191, 219, 254);
+    } else {
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(x, y, kpiW, kpiH, 2, 2, 'FD');
+      doc.setTextColor(100, 116, 139);
+    }
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.text(label, x + 3.5, y + 6.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(variant === 'primary' ? 11.5 : 12.5);
+    if (variant === 'primary') doc.setTextColor(255, 255, 255);
+    else if (variant === 'danger') doc.setTextColor(185, 28, 28);
+    else doc.setTextColor(15, 23, 42);
+    doc.text(value, x + 3.5, y + 14);
+  };
+
+  drawKpi(0, 'Total Pendapatan', formatRupiah(recap.totalRevenue), 'primary');
+  drawKpi(1, 'Tiket & Sewa', `${recap.totalTickets} item`, 'default');
+  drawKpi(2, 'Transaksi Sah', String(recap.totalTransactions), 'default');
+  drawKpi(3, 'Dibatalkan (Void)', String(recap.voidCount), 'danger');
+  y += kpiH + 8;
+
+  // Section 1: Payment Breakdown Table
+  const ensureSpace = (needed: number) => {
+    if (y + needed > bottomLimit) {
+      doc.addPage('a4', 'portrait');
+      y = 16;
+    }
+  };
+
+  const drawSectionTitle = (title: string) => {
+    ensureSpace(16);
+    doc.setTextColor(27, 42, 107);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text(title, marginX, y);
+    y += 4;
+  };
+
+  drawSectionTitle('Ringkasan Metode Pembayaran');
+
+  const payCols = [
+    { label: 'Metode', x: marginX + 2.5, align: 'left' as const },
+    { label: 'Transaksi', x: marginX + 95, align: 'right' as const },
+    { label: 'Porsi', x: marginX + 128, align: 'right' as const },
+    { label: 'Nominal', x: pageW - marginX - 2.5, align: 'right' as const },
+  ];
+
+  doc.setFillColor(241, 245, 249);
+  doc.rect(marginX, y, contentW, 7, 'F');
+  doc.setTextColor(51, 65, 85);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  for (const col of payCols) {
+    doc.text(col.label, col.x, y + 4.8, { align: col.align });
+  }
+  y += 7;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  (['tunai', 'qris', 'transfer'] as PaymentMethod[]).forEach((method) => {
+    const row = recap.byPayment[method];
+    const pct = recap.totalRevenue > 0 ? Math.round((row.total / recap.totalRevenue) * 100) : 0;
+    doc.setTextColor(15, 23, 42);
+    doc.text(PAYMENT_LABELS[method], payCols[0].x, y + 4.8);
+    doc.text(String(row.count), payCols[1].x, y + 4.8, { align: 'right' });
+    doc.text(`${pct}%`, payCols[2].x, y + 4.8, { align: 'right' });
+    doc.setFont('helvetica', 'bold');
+    doc.text(formatRupiah(row.total), payCols[3].x, y + 4.8, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.2);
+    doc.line(marginX, y + 6.8, pageW - marginX, y + 6.8);
+    y += 7;
+  });
+
+  y += 6;
+
+  // Section 2: Per Ticket Type Table
+  drawSectionTitle('Penjualan Per Jenis Tiket & Sewa');
+  const itemCols = [
+    { label: 'Nama Item', x: marginX + 2.5, align: 'left' as const },
+    { label: 'Jumlah Terjual', x: marginX + 128, align: 'right' as const },
+    { label: 'Subtotal', x: pageW - marginX - 2.5, align: 'right' as const },
+  ];
+
+  doc.setFillColor(241, 245, 249);
+  doc.rect(marginX, y, contentW, 7, 'F');
+  doc.setTextColor(51, 65, 85);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  for (const col of itemCols) {
+    doc.text(col.label, col.x, y + 4.8, { align: col.align });
+  }
+  y += 7;
+
+  if (recap.byItem.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Belum ada penjualan tercatat pada tanggal ini.', marginX + 2.5, y + 5);
+    y += 8;
+  } else {
+    doc.setFontSize(8.5);
+    recap.byItem.forEach((item) => {
+      ensureSpace(8);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(15, 23, 42);
+      const nameText = item.name.length > 52 ? `${item.name.slice(0, 50)}..` : item.name;
+      doc.text(nameText, itemCols[0].x, y + 4.8);
+      doc.text(`${item.qty} pcs`, itemCols[1].x, y + 4.8, { align: 'right' });
+      doc.setFont('helvetica', 'bold');
+      doc.text(formatRupiah(item.total), itemCols[2].x, y + 4.8, { align: 'right' });
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.2);
+      doc.line(marginX, y + 6.8, pageW - marginX, y + 6.8);
+      y += 7;
+    });
+  }
+
+  y += 6;
+
+  // Section 3: Full Transactions Table
+  drawSectionTitle(`Daftar Transaksi (${ordered.length} catatan)`);
+
+  const drawTxHeader = () => {
+    doc.setFillColor(27, 42, 107);
+    doc.rect(marginX, y, contentW, 7.2, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.text('No', marginX + 2, y + 4.9);
+    doc.text('No. Struk', marginX + 10, y + 4.9);
+    doc.text('Jam', marginX + 49, y + 4.9);
+    doc.text('Kasir', marginX + 63, y + 4.9);
+    doc.text('Metode', marginX + 104, y + 4.9);
+    doc.text('Qty', marginX + 129, y + 4.9, { align: 'right' });
+    doc.text('Total', marginX + 158, y + 4.9, { align: 'right' });
+    doc.text('Status', pageW - marginX - 2, y + 4.9, { align: 'right' });
+    y += 7.2;
+  };
+
+  ensureSpace(16);
+  drawTxHeader();
+
+  if (ordered.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Tidak ada transaksi pada tanggal ini.', marginX + 2.5, y + 5);
+  } else {
+    ordered.forEach((tx, idx) => {
+      if (y + 7 > bottomLimit) {
+        doc.addPage('a4', 'portrait');
+        y = 16;
+        drawTxHeader();
+      }
+      if (idx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(marginX, y, contentW, 6.5, 'F');
+      }
+      const isVoid = tx.status === 'void';
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(isVoid ? 153 : 15, isVoid ? 27 : 23, isVoid ? 27 : 42);
+
+      doc.text(String(idx + 1), marginX + 2, y + 4.5);
+      doc.text(tx.receiptNo, marginX + 10, y + 4.5);
+      doc.text(formatTimeShortID(tx.createdAt), marginX + 49, y + 4.5);
+      const cashier = (tx.cashierName || '-').slice(0, 18);
+      doc.text(cashier, marginX + 63, y + 4.5);
+      doc.text(PAYMENT_LABELS[tx.paymentMethod], marginX + 104, y + 4.5);
+      doc.text(String(tx.totalQty), marginX + 129, y + 4.5, { align: 'right' });
+      doc.setFont('helvetica', isVoid ? 'normal' : 'bold');
+      doc.text(formatNumber(tx.total), marginX + 158, y + 4.5, { align: 'right' });
+      doc.setFont('helvetica', 'bold');
+      doc.text(isVoid ? 'Batal' : 'Sah', pageW - marginX - 2, y + 4.5, { align: 'right' });
+
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.15);
+      doc.line(marginX, y + 6.5, pageW - marginX, y + 6.5);
+      y += 6.5;
+    });
+  }
+
+  // Footer with timestamp & page numbers on every page
+  const pageCount = doc.getNumberOfPages();
+  const printedAt = formatDateTimeID(new Date());
+  for (let p = 1; p <= pageCount; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.line(marginX, pageH - 12, pageW - marginX, pageH - 12);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Dicetak: ${printedAt}  •  ${settings.clubName}`, marginX, pageH - 7.5);
+    doc.text(`Halaman ${p} dari ${pageCount}`, pageW - marginX, pageH - 7.5, { align: 'right' });
+  }
+
+  const fileName = `laporan-harian-BSC-${recap.dateKey}.pdf`;
+  triggerBlobDownload(doc, fileName);
   return fileName;
 }

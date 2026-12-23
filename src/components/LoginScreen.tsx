@@ -2,20 +2,27 @@ import { Bluetooth, FileText, Loader2, LogIn, Receipt, Smartphone } from 'lucide
 import { ClubLogo } from './ClubLogo';
 
 interface LoginScreenProps {
+  logoUrl?: string | null;
   loading: boolean;
   error: string | null;
   onSignIn: () => void;
   onUseLocalMode: () => void;
 }
 
-export function LoginScreen({ loading, error, onSignIn, onUseLocalMode }: LoginScreenProps) {
+export function LoginScreen({
+  logoUrl,
+  loading,
+  error,
+  onSignIn,
+  onUseLocalMode,
+}: LoginScreenProps) {
   return (
     <div className="min-h-screen bg-[#F4F7FA] flex flex-col justify-center items-center px-5 py-10">
       <div className="w-full max-w-md lg:max-w-4xl bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-2">
         {/* Brand Panel */}
         <div className="p-8 lg:p-10 flex flex-col items-center justify-center text-center bg-white lg:border-r lg:border-slate-100">
           <div className="w-36 h-36 sm:w-44 sm:h-44 flex items-center justify-center bg-white rounded-2xl border border-slate-100 p-2">
-            <ClubLogo className="w-full h-full object-contain" />
+            <ClubLogo src={logoUrl} className="w-full h-full object-contain" />
           </div>
           <h1 className="mt-5 text-2xl font-bold tracking-tight text-[#0F172A] text-balance">
             Bojong Sporting Club

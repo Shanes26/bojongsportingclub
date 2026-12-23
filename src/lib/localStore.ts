@@ -14,6 +14,7 @@ const KEY_SETTINGS = 'bsc_local_settings_v1';
 const KEY_TICKETS = 'bsc_local_tickets_v1';
 const KEY_TXS = 'bsc_local_transactions_v1';
 const KEY_COUNTER_PREFIX = 'bsc_local_counter_v1_';
+const KEY_LOGO = 'bsc_local_logo_v1';
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -241,4 +242,32 @@ export function localVoidTransaction(txId: string, reason: string): void {
       : tx
   );
   writeJson(KEY_TXS, next);
+}
+
+export function localGetCustomLogo(): string | null {
+  try {
+    const raw = window.localStorage.getItem(KEY_LOGO);
+    if (raw && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(raw)) {
+      return raw;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function localSaveCustomLogo(dataUrl: string): void {
+  try {
+    window.localStorage.setItem(KEY_LOGO, dataUrl);
+  } catch {
+    throw new Error('Penyimpanan HP penuh. Gagal menyimpan logo lokal.');
+  }
+}
+
+export function localDeleteCustomLogo(): void {
+  try {
+    window.localStorage.removeItem(KEY_LOGO);
+  } catch {
+    // Ignore storage errors
+  }
 }

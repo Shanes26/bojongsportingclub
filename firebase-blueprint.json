@@ -245,12 +245,41 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ClubLogo": {
+      "title": "ClubLogo",
+      "description": "Logo kustom klub yang sudah dikompres (<= 120 KB target, maksimal 160 KB base64) dalam dokumen terpisah agar dokumen pengaturan tetap ringan.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 160000,
+          "pattern": "^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$",
+          "description": "Gambar logo terkompresi dalam format data URL base64."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat logo diperbarui."
+        }
+      },
+      "required": ["ownerId", "dataUrl", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/ClubSettings" },
       "description": "Pengaturan klub dan preferensi printer milik pengguna."
+    },
+    "/users/{userId}/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/ClubLogo" },
+      "description": "Aset branding kustom pengguna (khusus assetId 'logo')."
     },
     "/users/{userId}/tickets/{ticketId}": {
       "schema": { "$ref": "#/entities/TicketItem" },

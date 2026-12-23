@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Download, Loader2, Printer } from 'lucide-react';
+import { Download, FileDown, Files, Loader2, Printer } from 'lucide-react';
 import { DailyRecapPrintData } from '../lib/thermalPrinter';
 import { PAYMENT_LABELS, PaymentMethod, Transaction } from '../types/pos';
 import {
@@ -12,18 +12,26 @@ import {
 
 interface RecapViewProps {
   transactions: Transaction[];
+  paperWidth: '58' | '80';
   printerConnected: boolean;
   printing: boolean;
   onPrintRecap: (recap: DailyRecapPrintData) => Promise<void>;
+  onDownloadReportPdf: (recap: DailyRecapPrintData, dayTxs: Transaction[]) => Promise<void>;
+  onDownloadAllReceiptsPdf: (dayTxs: Transaction[], dateKey: string) => Promise<void>;
 }
 
 export function RecapView({
   transactions,
+  paperWidth,
   printerConnected,
   printing,
   onPrintRecap,
+  onDownloadReportPdf,
+  onDownloadAllReceiptsPdf,
 }: RecapViewProps) {
   const [selectedDate, setSelectedDate] = useState<string>(getLocalDateKey());
+  const [exportingReport, setExportingReport] = useState(false);
+  const [exportingAllReceipts, setExportingAllReceipts] = useState(false);
 
   const dayTxs = useMemo(
     () => transactions.filter((tx) => tx.dateKey === selectedDate),
@@ -238,27 +246,75 @@ export function RecapView({
       </div>
 
       {/* Actions */}
-      <div className="flex flex-col sm:flex-row gap-2.5">
-        <button
-          type="button"
-          disabled={printing || !printerConnected}
-          onClick={() => void onPrintRecap(recap)}
-          className="flex-1 min-h-[48px] px-5 rounded-xl bg-[#1B2A6B] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#131E4F] disabled:opacity-50 cursor-pointer"
-        >
-          {printing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
-          {printerConnected
-            ? 'Cetak Laporan Tutup Kasir'
-            : 'Hubungkan Printer di Pengaturan untuk Cetak'}
-        </button>
-        <button
-          type="button"
-          disabled={dayTxs.length === 0}
-          onClick={handleExportCsv}
-          className="min-h-[48px] px-5 rounded-xl border border-slate-200 bg-white text-[#0F172A] text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-        >
-          <Download className="w-4 h-4" />
-          Unduh CSV
-        </button>
+      <div className="space-y-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            disabled={exportingReport}
+            onClick={async () => {
+              setExportingReport(true);
+              try {
+                await onDownloadReportPdf(recap, dayTxs);
+              } finally {
+                setExportingReport(false);
+              }
+            }}
+            className="min-h-[48px] px-4 rounded-xl bg-[#0284C7] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#0369A1] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            {exportingReport ? (
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            ) : (
+              <FileDown className="w-4 h-4 shrink-0" />
+            )}
+            {exportingReport ? 'Menyusun Laporan...' : 'Laporan Harian (PDF A4)'}
+          </button>
+
+          <button
+            type="button"
+            disabled={exportingAllReceipts || dayTxs.length === 0}
+            onClick={async () => {
+              setExportingAllReceipts(true);
+              try {
+                await onDownloadAllReceiptsPdf(dayTxs, selectedDate);
+              } finally {
+                setExportingAllReceipts(false);
+              }
+            }}
+            className="min-h-[48px] px-4 rounded-xl bg-[#1B2A6B] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#131E4F] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            {exportingAllReceipts ? (
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            ) : (
+              <Files className="w-4 h-4 shrink-0" />
+            )}
+            {exportingAllReceipts
+              ? 'Menggabungkan...'
+              : `Semua Struk (PDF ${paperWidth} mm)`}
+          </button>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <button
+            type="button"
+            disabled={printing || !printerConnected}
+            onClick={() => void onPrintRecap(recap)}
+            className="flex-1 min-h-[46px] px-4 rounded-xl border border-slate-200 bg-white text-[#0F172A] text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+          >
+            {printing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            {printerConnected
+              ? 'Cetak Thermal Tutup Kasir'
+              : 'Hubungkan Printer untuk Cetak Thermal'}
+          </button>
+          <button
+            type="button"
+            disabled={dayTxs.length === 0}
+            onClick={handleExportCsv}
+            className="min-h-[46px] px-5 rounded-xl border border-slate-200 bg-white text-[#0F172A] text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            Unduh CSV
+          </button>
+        </div>
       </div>
     </div>
   );

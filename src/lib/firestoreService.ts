@@ -449,3 +449,63 @@ export async function voidTransaction(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+const MAX_LOGO_DATA_URL_LEN = 160000;
+const LOGO_DATA_URL_REGEX = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export async function getCustomLogo(userId: string): Promise<string | null> {
+  const path = `users/${userId}/assets/logo`;
+  try {
+    const snap = await getDoc(doc(db, 'users', userId, 'assets', 'logo'));
+    if (!snap.exists()) return null;
+    const dataUrl = snap.data().dataUrl;
+    if (typeof dataUrl === 'string' && LOGO_DATA_URL_REGEX.test(dataUrl)) {
+      return dataUrl;
+    }
+    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveCustomLogo(userId: string, dataUrl: string): Promise<void> {
+  const path = `users/${userId}/assets/logo`;
+  if (
+    !dataUrl ||
+    dataUrl.length < 30 ||
+    dataUrl.length > MAX_LOGO_DATA_URL_LEN ||
+    !LOGO_DATA_URL_REGEX.test(dataUrl)
+  ) {
+    throw new Error('Format atau ukuran gambar logo tidak valid.');
+  }
+  const ref = doc(db, 'users', userId, 'assets', 'logo');
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        dataUrl,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerId: userId,
+        dataUrl,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCustomLogo(userId: string): Promise<void> {
+  const path = `users/${userId}/assets/logo`;
+  const ref = doc(db, 'users', userId, 'assets', 'logo');
+  try {
+    const existingSnap = await getDoc(ref);
+    if (!existingSnap.exists()) return;
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

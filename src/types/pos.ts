@@ -30,7 +30,7 @@ export const SCHEMA_LIMITS = {
   VOID_REASON_MAX: 160,
 } as const;
 
-export const CLUB_LOGO_PATH = '/assets/aistudio/download_4c0c33ec.jpg';
+export const CLUB_LOGO_PATH = '/assets/aistudio/e5066090-4049-4b96-8f78-de0ec5d1b667_4dba07e6.jpg';
 
 export interface ClubSettings {
   ownerId: string;

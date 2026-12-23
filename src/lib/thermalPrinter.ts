@@ -138,14 +138,17 @@ function encodeAsciiSafe(text: string): Uint8Array {
 }
 
 // Convert club logo image into ESC/POS GS v 0 1-bit monochrome raster bytes
-async function buildLogoRasterBytes(paperWidth: PaperWidth): Promise<Uint8Array | null> {
+async function buildLogoRasterBytes(
+  paperWidth: PaperWidth,
+  logoUrl?: string | null
+): Promise<Uint8Array | null> {
   try {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve();
       img.onerror = () => reject(new Error('Logo load failed'));
-      img.src = CLUB_LOGO_PATH;
+      img.src = logoUrl || CLUB_LOGO_PATH;
     });
 
     const maxWidth = paperWidth === '80' ? 220 : 184;
@@ -210,13 +213,14 @@ const CMD_FEED_AND_CUT = new Uint8Array([ESC, 0x64, 0x04, GS, 0x56, 0x42, 0x00])
 
 export async function buildReceiptEscPosBytes(
   tx: Transaction,
-  settings: ClubSettings
+  settings: ClubSettings,
+  logoUrl?: string | null
 ): Promise<Uint8Array> {
   const cols = getColsForPaper(settings.paperWidth);
   const parts: Uint8Array[] = [CMD_INIT, CMD_ALIGN_CENTER];
 
   if (settings.printLogo) {
-    const logoBytes = await buildLogoRasterBytes(settings.paperWidth);
+    const logoBytes = await buildLogoRasterBytes(settings.paperWidth, logoUrl);
     if (logoBytes) {
       parts.push(logoBytes);
     }
@@ -296,12 +300,15 @@ export async function buildReceiptEscPosBytes(
   return concatBytes(parts);
 }
 
-export async function buildTestPrintEscPosBytes(settings: ClubSettings): Promise<Uint8Array> {
+export async function buildTestPrintEscPosBytes(
+  settings: ClubSettings,
+  logoUrl?: string | null
+): Promise<Uint8Array> {
   const cols = getColsForPaper(settings.paperWidth);
   const parts: Uint8Array[] = [CMD_INIT, CMD_ALIGN_CENTER];
 
   if (settings.printLogo) {
-    const logoBytes = await buildLogoRasterBytes(settings.paperWidth);
+    const logoBytes = await buildLogoRasterBytes(settings.paperWidth, logoUrl);
     if (logoBytes) parts.push(logoBytes);
   }
 

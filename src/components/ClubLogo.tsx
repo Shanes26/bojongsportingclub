@@ -1,19 +1,26 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Waves } from 'lucide-react';
 import { CLUB_LOGO_PATH } from '../types/pos';
 
 interface ClubLogoProps {
+  src?: string | null;
   className?: string;
   alt?: string;
   grayscale?: boolean;
 }
 
 export function ClubLogo({
+  src,
   className = 'w-10 h-10 object-contain rounded-lg',
   alt = 'Logo Bojong Sporting Club',
   grayscale = false,
 }: ClubLogoProps) {
   const [failed, setFailed] = useState(false);
+  const resolvedSrc = src || CLUB_LOGO_PATH;
+
+  useEffect(() => {
+    setFailed(false);
+  }, [resolvedSrc]);
 
   if (failed) {
     return (
@@ -28,7 +35,7 @@ export function ClubLogo({
 
   return (
     <img
-      src={CLUB_LOGO_PATH}
+      src={resolvedSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}

@@ -3,6 +3,7 @@ import {
   Bluetooth,
   Check,
   Copy,
+  ImageDown,
   Loader2,
   Printer,
   Share2,
@@ -22,6 +23,7 @@ import { ReceiptPaper } from './ReceiptPaper';
 interface ReceiptModalProps {
   transaction: Transaction;
   settings: ClubSettings;
+  logoUrl?: string | null;
   printerConnected: boolean;
   printerName: string | null;
   printing: boolean;
@@ -29,6 +31,8 @@ interface ReceiptModalProps {
   onPrintBluetooth: (tx: Transaction) => Promise<void>;
   onConnectPrinter: () => Promise<void>;
   onDownloadPdf: (tx: Transaction) => Promise<void>;
+  onDownloadImage: (tx: Transaction) => Promise<void>;
+  onShareWhatsAppImage: (tx: Transaction) => Promise<void>;
   onVoidTransaction?: (txId: string, reason: string) => Promise<void>;
   primaryCtaLabel?: string;
 }
@@ -36,6 +40,7 @@ interface ReceiptModalProps {
 export function ReceiptModal({
   transaction,
   settings,
+  logoUrl,
   printerConnected,
   printerName,
   printing,
@@ -43,24 +48,27 @@ export function ReceiptModal({
   onPrintBluetooth,
   onConnectPrinter,
   onDownloadPdf,
+  onDownloadImage,
+  onShareWhatsAppImage,
   onVoidTransaction,
   primaryCtaLabel = 'Transaksi Baru',
 }: ReceiptModalProps) {
   const [copied, setCopied] = useState(false);
   const [rawBtUrl, setRawBtUrl] = useState<string>('');
   const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [generatingImage, setGeneratingImage] = useState(false);
+  const [sharingWa, setSharingWa] = useState(false);
   const [showVoidForm, setShowVoidForm] = useState(false);
   const [voidReason, setVoidReason] = useState('');
   const [voiding, setVoiding] = useState(false);
   const [voidError, setVoidError] = useState<string | null>(null);
 
   const plainText = buildReceiptPlainText(transaction, settings);
-  const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(plainText)}`;
   const isAndroid = isAndroidDevice();
 
   useEffect(() => {
     let active = true;
-    buildReceiptEscPosBytes(transaction, settings)
+    buildReceiptEscPosBytes(transaction, settings, logoUrl)
       .then((bytes) => {
         if (active) setRawBtUrl(buildRawBtIntentUrl(bytes));
       })
@@ -70,7 +78,7 @@ export function ReceiptModal({
     return () => {
       active = false;
     };
-  }, [transaction, settings]);
+  }, [transaction, settings, logoUrl]);
 
   const handleCopy = async () => {
     try {
@@ -88,6 +96,24 @@ export function ReceiptModal({
       await onDownloadPdf(transaction);
     } finally {
       setGeneratingPdf(false);
+    }
+  };
+
+  const handleDownloadImage = async () => {
+    setGeneratingImage(true);
+    try {
+      await onDownloadImage(transaction);
+    } finally {
+      setGeneratingImage(false);
+    }
+  };
+
+  const handleShareWa = async () => {
+    setSharingWa(true);
+    try {
+      await onShareWhatsAppImage(transaction);
+    } finally {
+      setSharingWa(false);
     }
   };
 
@@ -144,7 +170,7 @@ export function ReceiptModal({
 
         {/* Scrollable receipt preview */}
         <div className="flex-1 overflow-y-auto px-5 py-5">
-          <ReceiptPaper transaction={transaction} settings={settings} />
+          <ReceiptPaper transaction={transaction} settings={settings} logoUrl={logoUrl} />
 
           {/* Void section inside scrollable body */}
           {onVoidTransaction && transaction.status === 'paid' && (
@@ -200,7 +226,7 @@ export function ReceiptModal({
         </div>
 
         {/* Sticky action buttons at bottom of sheet */}
-        <div className="bg-white border-t border-slate-200 p-4 pb-safe space-y-2.5 shrink-0">
+        <div className="bg-white border-t border-slate-200 px-4 pt-4 pb-safe-sheet space-y-2.5 shrink-0">
           {printerConnected ? (
             <button
               type="button"
@@ -227,14 +253,14 @@ export function ReceiptModal({
             </button>
           )}
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className={`grid ${rawBtUrl ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5`}>
             {rawBtUrl && (
               <a
                 href={rawBtUrl}
-                className="min-h-[44px] px-2 rounded-xl border border-slate-200 bg-white text-[#0F172A] text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-slate-50 whitespace-nowrap"
+                className="min-h-[44px] px-1.5 rounded-xl border border-slate-200 bg-white text-[#0F172A] text-xs font-medium flex items-center justify-center gap-1 hover:bg-slate-50 whitespace-nowrap"
                 title={isAndroid ? 'Cetak lewat aplikasi RawBT Android' : 'Format RawBT untuk Android'}
               >
-                <Smartphone className="w-4 h-4 text-[#0284C7] shrink-0" />
+                <Smartphone className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
                 RawBT
               </a>
             )}
@@ -242,39 +268,56 @@ export function ReceiptModal({
               type="button"
               disabled={generatingPdf}
               onClick={() => void handleDownloadPdf()}
-              className="min-h-[44px] px-2 rounded-xl border border-slate-200 bg-white text-[#0F172A] text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-slate-50 whitespace-nowrap cursor-pointer disabled:opacity-60"
+              className="min-h-[44px] px-1.5 rounded-xl border border-slate-200 bg-white text-[#0F172A] text-xs font-medium flex items-center justify-center gap-1 hover:bg-slate-50 whitespace-nowrap cursor-pointer disabled:opacity-60"
             >
               {generatingPdf ? (
-                <Loader2 className="w-4 h-4 text-[#0284C7] animate-spin shrink-0" />
+                <Loader2 className="w-3.5 h-3.5 text-[#0284C7] animate-spin shrink-0" />
               ) : (
-                <Printer className="w-4 h-4 text-[#475569] shrink-0" />
+                <Printer className="w-3.5 h-3.5 text-[#475569] shrink-0" />
               )}
-              {generatingPdf ? 'Membuat...' : 'Cetak PDF'}
+              {generatingPdf ? '...' : 'PDF'}
+            </button>
+            <button
+              type="button"
+              disabled={generatingImage}
+              onClick={() => void handleDownloadImage()}
+              className="min-h-[44px] px-1.5 rounded-xl border border-slate-200 bg-white text-[#0F172A] text-xs font-medium flex items-center justify-center gap-1 hover:bg-slate-50 whitespace-nowrap cursor-pointer disabled:opacity-60"
+            >
+              {generatingImage ? (
+                <Loader2 className="w-3.5 h-3.5 text-[#0284C7] animate-spin shrink-0" />
+              ) : (
+                <ImageDown className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+              )}
+              {generatingImage ? '...' : 'Foto'}
             </button>
             <button
               type="button"
               onClick={() => void handleCopy()}
-              className="min-h-[44px] px-2 rounded-xl border border-slate-200 bg-white text-[#0F172A] text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              className="min-h-[44px] px-1.5 rounded-xl border border-slate-200 bg-white text-[#0F172A] text-xs font-medium flex items-center justify-center gap-1 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
             >
               {copied ? (
-                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
               ) : (
-                <Copy className="w-4 h-4 text-[#475569] shrink-0" />
+                <Copy className="w-3.5 h-3.5 text-[#475569] shrink-0" />
               )}
               {copied ? 'Disalin' : 'Salin'}
             </button>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-[#F8FAFC] text-[#0F172A] text-sm font-medium flex items-center justify-center gap-2 hover:bg-slate-100 whitespace-nowrap"
+            <button
+              type="button"
+              disabled={sharingWa}
+              onClick={() => void handleShareWa()}
+              className="min-h-[44px] px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-emerald-100 whitespace-nowrap cursor-pointer disabled:opacity-60"
             >
-              <Share2 className="w-4 h-4 text-[#0284C7]" />
-              Kirim WA
-            </a>
+              {sharingWa ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <Share2 className="w-4 h-4 shrink-0" />
+              )}
+              {sharingWa ? 'Menyiapkan...' : 'Kirim WA (Foto)'}
+            </button>
             <button
               type="button"
               onClick={onClose}

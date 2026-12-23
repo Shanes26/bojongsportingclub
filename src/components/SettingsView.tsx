@@ -1,17 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bluetooth,
+  ImagePlus,
   Loader2,
   LogOut,
   Pencil,
   Plus,
   Printer,
+  RotateCcw,
   Save,
   Trash2,
   X,
 } from 'lucide-react';
 import { SaveTicketInput } from '../lib/firestoreService';
 import { isWebBluetoothSupported } from '../lib/thermalPrinter';
+import { ClubLogo } from './ClubLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   CATEGORY_LABELS,
   ClubSettings,
@@ -27,6 +31,8 @@ interface SettingsViewProps {
   userEmail: string | null;
   isLocalMode?: boolean;
   settings: ClubSettings;
+  customLogoUrl: string | null;
+  uploadingLogo: boolean;
   tickets: TicketItem[];
   printerConnected: boolean;
   printerName: string | null;
@@ -35,6 +41,8 @@ interface SettingsViewProps {
   onDisconnectPrinter: () => void;
   onTestPrint: () => Promise<void>;
   onSaveSettings: (updates: Omit<ClubSettings, 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  onUploadLogo: (file: File) => Promise<void>;
+  onResetLogo: () => Promise<void>;
   onCreateTicket: (input: SaveTicketInput) => Promise<void>;
   onUpdateTicket: (id: string, input: SaveTicketInput) => Promise<void>;
   onDeleteTicket: (id: string) => Promise<void>;
@@ -47,6 +55,8 @@ export function SettingsView({
   userEmail,
   isLocalMode = false,
   settings,
+  customLogoUrl,
+  uploadingLogo,
   tickets,
   printerConnected,
   printerName,
@@ -55,6 +65,8 @@ export function SettingsView({
   onDisconnectPrinter,
   onTestPrint,
   onSaveSettings,
+  onUploadLogo,
+  onResetLogo,
   onCreateTicket,
   onUpdateTicket,
   onDeleteTicket,
@@ -62,6 +74,7 @@ export function SettingsView({
   loadingDefaults,
   onSignOut,
 }: SettingsViewProps) {
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
   const [form, setForm] = useState({
     clubName: settings.clubName,
     clubSubtitle: settings.clubSubtitle,
@@ -230,6 +243,71 @@ export function SettingsView({
             Kompatibel dengan printer portable 58 mm / 80 mm ESC/POS (seperti RPP02N, EPPOS, Panda, VSC, MPT-II, Gprinter, Xprinter). Untuk printer Classic non-BLE, setiap struk juga menyediakan tombol <strong>RawBT</strong>.
           </p>
         </section>
+
+        {/* Custom Club Logo */}
+        <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+          <div>
+            <h2 className="text-base font-bold text-[#0F172A]">Logo Klub</h2>
+            <p className="mt-0.5 text-xs text-[#64748B]">
+              {customLogoUrl
+                ? 'Menggunakan logo kustom yang tersimpan.'
+                : 'Menggunakan logo bawaan Bojong Sporting Club.'}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <div className="w-20 h-20 rounded-2xl border border-slate-200 bg-white p-1.5 flex items-center justify-center shrink-0">
+              <ClubLogo src={customLogoUrl} className="w-full h-full object-contain" />
+            </div>
+            <div className="flex-1 min-w-0 space-y-2">
+              <input
+                ref={logoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) {
+                    void onUploadLogo(file);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={uploadingLogo}
+                onClick={() => logoInputRef.current?.click()}
+                className="w-full min-h-[44px] px-4 rounded-xl bg-[#1B2A6B] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#131E4F] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                {uploadingLogo ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <ImagePlus className="w-4 h-4 shrink-0" />
+                )}
+                {uploadingLogo ? 'Memproses...' : 'Ganti Logo'}
+              </button>
+
+              {customLogoUrl && (
+                <button
+                  type="button"
+                  disabled={uploadingLogo}
+                  onClick={() => void onResetLogo()}
+                  className="w-full min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[#334155] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-slate-50 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  Pakai Logo Bawaan
+                </button>
+              )}
+            </div>
+          </div>
+
+          <p className="text-xs text-[#64748B] leading-relaxed">
+            Pilih gambar JPG, PNG, atau WebP dari galeri. Logo otomatis diperkecil dan dikompres agar hemat kuota dan tajam di header, struk Bluetooth, serta laporan PDF.
+          </p>
+        </section>
+
+        {/* PWA Install Section */}
+        <PWAInstallButton variant="card" />
 
         {/* Club Receipt Identity */}
         <form
@@ -473,7 +551,7 @@ export function SettingsView({
         >
           <form
             onSubmit={(e) => void handleTicketSubmit(e)}
-            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-5 pb-safe space-y-4 shadow-xl"
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl px-5 pt-5 pb-safe-sheet space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-[#0F172A]">

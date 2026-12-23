@@ -171,6 +171,18 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidClubLogo(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 30
+        && data.dataUrl.size() <= 160000
+        && data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.updatedAt is timestamp;
+    }
+
     // ---- /users/{userId} (ClubSettings) ----
     match /users/{userId} {
       allow get: if isOwner(userId);
@@ -205,6 +217,35 @@ service cloud.firestore {
         ]);
 
       allow delete: if false;
+
+      // ---- /users/{userId}/assets/{assetId} (ClubLogo) ----
+      match /assets/{assetId} {
+        allow get: if isOwner(userId) && assetId == 'logo';
+        allow list: if false;
+
+        allow create: if isOwner(userId)
+          && isVerified()
+          && assetId == 'logo'
+          && isValidClubLogo(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'dataUrl', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'dataUrl', 'updatedAt'])
+          && incoming().updatedAt == request.time
+          && isParentPresent(userId);
+
+        allow update: if isOwner(userId)
+          && isVerified()
+          && assetId == 'logo'
+          && isValidClubLogo(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'updatedAt'])
+          && isParentPresent(userId);
+
+        allow delete: if isOwner(userId)
+          && isVerified()
+          && assetId == 'logo'
+          && existing().ownerId == request.auth.uid;
+      }
 
       // ---- /users/{userId}/tickets/{ticketId} ----
       match /tickets/{ticketId} {

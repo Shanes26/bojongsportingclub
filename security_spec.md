@@ -1,7 +1,7 @@
 # Security Spec - Bojong Sporting Club Kasir Tiket
 
 ## 1. Data Invariants
-1. **Strict Ownership Isolation**: Every document under `/users/{userId}` and its subcollections (`tickets`, `counters`, `transactions`) belongs strictly to `userId` and must carry `ownerId == request.auth.uid`.
+1. **Strict Ownership Isolation**: Every document under `/users/{userId}` and its subcollections (`assets`, `tickets`, `counters`, `transactions`) belongs strictly to `userId` and must carry `ownerId == request.auth.uid`.
 2. **Verified Accounts Only**: All write operations require `request.auth != null && request.auth.token.email_verified == true`.
 3. **Immutable Audit Fields**: `ownerId` and `createdAt` can never change on update. `receiptNo`, `dateKey`, `items`, `totalQty`, `subtotal`, `discount`, `total`, `paymentMethod`, `amountPaid`, `changeAmount`, `cashierName`, and `note` are immutable after a transaction is created.
 4. **Atomic Daily Counter**: Creating a transaction requires the daily counter document `/users/{userId}/counters/{dateKey}` to exist after the transaction write (`existsAfter`), and updating a counter only allows incrementing `lastSeq` by exactly 1.
@@ -9,6 +9,7 @@
 6. **Financial Consistency**: `total == subtotal - discount`, `amountPaid >= total`, and `changeAmount == amountPaid - total`.
 7. **Bounded Arrays & Strings**: Every string has an explicit `.size()` limit, and `items` is strictly bounded to `1..20` entries with validated first-element shape.
 8. **Zero Shadow Fields**: `hasAll` + `hasOnly` enforced on `create`, `affectedKeys().hasOnly(...)` enforced on `update`.
+9. **Isolated Safe Logo Asset**: Custom club logo lives at `/users/{userId}/assets/logo` (separate from settings), restricted to `data:image/(jpeg|png|webp);base64,...` within `30..160000` bytes and `updatedAt == request.time`, with owner-only delete to restore the default logo.
 
 ## 2. The "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated read/write**: Writing to `/users/u1/transactions/tx1` with `auth == null`.

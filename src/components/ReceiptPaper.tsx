@@ -5,10 +5,16 @@ import { ClubLogo } from './ClubLogo';
 interface ReceiptPaperProps {
   transaction: Transaction;
   settings: ClubSettings;
+  logoUrl?: string | null;
   forPrint?: boolean;
 }
 
-export function ReceiptPaper({ transaction, settings, forPrint = false }: ReceiptPaperProps) {
+export function ReceiptPaper({
+  transaction,
+  settings,
+  logoUrl,
+  forPrint = false,
+}: ReceiptPaperProps) {
   const is80 = settings.paperWidth === '80';
   const widthClass = forPrint
     ? is80
@@ -31,6 +37,7 @@ export function ReceiptPaper({ transaction, settings, forPrint = false }: Receip
         {settings.printLogo && (
           <div className="flex justify-center mb-2">
             <ClubLogo
+              src={logoUrl}
               grayscale
               className={is80 ? 'w-16 h-16 object-contain' : 'w-14 h-14 object-contain'}
             />

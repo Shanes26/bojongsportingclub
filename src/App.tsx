@@ -14,25 +14,31 @@ import {
   Loader2,
   Settings,
   Ticket,
+  WifiOff,
 } from 'lucide-react';
 import { CashierView } from './components/CashierView';
 import { ClubLogo } from './components/ClubLogo';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HistoryView } from './components/HistoryView';
 import { LoginScreen } from './components/LoginScreen';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { ReceiptModal } from './components/ReceiptModal';
 import { ReceiptPaper } from './components/ReceiptPaper';
 import { RecapView } from './components/RecapView';
 import { SettingsView } from './components/SettingsView';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { auth, googleProvider } from './lib/firebase';
 import {
   createPoolTransaction,
   createTicket,
+  deleteCustomLogo,
   deleteTicket,
+  getCustomLogo,
   getOrCreateClubSettings,
   listTickets,
   listTransactions,
   saveClubSettings,
+  saveCustomLogo,
   SaveTicketInput,
   seedDefaultTickets,
   updateTicket,
@@ -42,17 +48,28 @@ import {
   isLocalModeEnabled,
   localCreateTicket,
   localCreateTransaction,
+  localDeleteCustomLogo,
   localDeleteTicket,
+  localGetCustomLogo,
   localGetOrCreateSettings,
   localListTickets,
   localListTransactions,
+  localSaveCustomLogo,
   localSaveSettings,
   localSeedDefaultTickets,
   localUpdateTicket,
   localVoidTransaction,
   setLocalModeEnabled,
 } from './lib/localStore';
-import { downloadReceiptPdf } from './lib/receiptPdf';
+import {
+  downloadAllReceiptsPdf,
+  downloadDailyReportPdf,
+  downloadReceiptPdf,
+} from './lib/receiptPdf';
+import {
+  downloadReceiptImage,
+  shareReceiptImageToWhatsApp,
+} from './lib/receiptImage';
 import {
   buildDailyRecapEscPosBytes,
   buildReceiptEscPosBytes,
@@ -73,6 +90,7 @@ import {
   Transaction,
 } from './types/pos';
 import { formatRupiah } from './utils/format';
+import { compressLogoImage } from './utils/imageCompress';
 
 const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof Ticket }> = [
   { id: 'kasir', label: 'Kasir', icon: Ticket },
@@ -104,6 +122,19 @@ function CashierApp() {
     ownerId: '',
     ...DEFAULT_CLUB_SETTINGS,
   });
+  const [customLogoUrl, setCustomLogoUrl] = useState<string | null>(() =>
+    isLocalModeEnabled() ? localGetCustomLogo() : null
+  );
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [dismissPwaBanner, setDismissPwaBanner] = useState(() => {
+    try {
+      return window.sessionStorage.getItem('bsc_pwa_banner_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const isOnline = useOnlineStatus();
+
   const [tickets, setTickets] = useState<TicketItem[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [cart, setCart] = useState<Record<string, number>>({});
@@ -240,12 +271,14 @@ function CashierApp() {
         );
         setSettings(clubSettings);
 
-        const [tktList, txList] = await Promise.all([
+        const [tktList, txList, logoData] = await Promise.all([
           listTickets(currentUser.uid),
           listTransactions(currentUser.uid, 250),
+          getCustomLogo(currentUser.uid).catch(() => null),
         ]);
         setTickets(tktList);
         setTransactions(txList);
+        setCustomLogoUrl(logoData);
       } catch (err) {
         showToast(
           err instanceof Error ? err.message : 'Gagal memuat data kasir.',
@@ -272,6 +305,7 @@ function CashierApp() {
       setSettings(localGetOrCreateSettings());
       setTickets(localListTickets());
       setTransactions(localListTransactions());
+      setCustomLogoUrl(localGetCustomLogo());
     }
   }, [authReady, user, isLocalMode, loadWorkspaceData]);
 
@@ -282,6 +316,7 @@ function CashierApp() {
     setSettings(localGetOrCreateSettings());
     setTickets(localListTickets());
     setTransactions(localListTransactions());
+    setCustomLogoUrl(localGetCustomLogo());
     showToast('Masuk Mode Lokal (data disimpan di perangkat ini).');
   };
 
@@ -349,6 +384,7 @@ function CashierApp() {
     setCart({});
     setTickets([]);
     setTransactions([]);
+    setCustomLogoUrl(null);
     setActiveReceipt(null);
     setActiveTab('kasir');
   };
@@ -387,7 +423,7 @@ function CashierApp() {
     }
     setPrinting(true);
     try {
-      const bytes = await buildReceiptEscPosBytes(tx, settings);
+      const bytes = await buildReceiptEscPosBytes(tx, settings, customLogoUrl);
       await writeEscPosToPrinter(printerRef.current, bytes);
       showToast('Struk berhasil dikirim ke printer.');
     } catch (err) {
@@ -404,7 +440,7 @@ function CashierApp() {
     if (!printerRef.current.connected) return;
     setPrinting(true);
     try {
-      const bytes = await buildTestPrintEscPosBytes(settings);
+      const bytes = await buildTestPrintEscPosBytes(settings, customLogoUrl);
       await writeEscPosToPrinter(printerRef.current, bytes);
       showToast('Tes cetak dikirim ke printer.');
     } catch (err) {
@@ -437,13 +473,111 @@ function CashierApp() {
   const handleDownloadPdf = async (tx: Transaction) => {
     setPrintTarget(tx);
     try {
-      const fileName = await downloadReceiptPdf(tx, settings);
+      const fileName = await downloadReceiptPdf(tx, settings, customLogoUrl);
       showToast(`File ${fileName} berhasil diunduh.`);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Gagal membuat file PDF struk.',
         'error'
       );
+    }
+  };
+
+  const handleDownloadImage = async (tx: Transaction) => {
+    try {
+      const fileName = await downloadReceiptImage(tx, settings, customLogoUrl);
+      showToast(`Foto struk ${fileName} berhasil disimpan.`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal membuat foto struk.',
+        'error'
+      );
+    }
+  };
+
+  const handleShareWhatsAppImage = async (tx: Transaction) => {
+    try {
+      const result = await shareReceiptImageToWhatsApp(tx, settings, customLogoUrl);
+      if (result === 'downloaded') {
+        showToast(
+          'Foto struk diunduh. Lampirkan foto tersebut di chat WhatsApp pelanggan.'
+        );
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal menyiapkan foto struk.',
+        'error'
+      );
+    }
+  };
+
+  const handleDownloadAllReceiptsPdf = async (dayTxs: Transaction[], dateKey: string) => {
+    try {
+      const fileName = await downloadAllReceiptsPdf(dayTxs, settings, dateKey, customLogoUrl);
+      showToast(`${dayTxs.length} struk diunduh ke ${fileName}.`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal menggabungkan struk PDF.',
+        'error'
+      );
+    }
+  };
+
+  const handleDownloadDailyReportPdf = async (
+    recap: DailyRecapPrintData,
+    dayTxs: Transaction[]
+  ) => {
+    try {
+      const fileName = await downloadDailyReportPdf(recap, dayTxs, settings, customLogoUrl);
+      showToast(`Laporan ${fileName} berhasil diunduh.`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal membuat laporan PDF A4.',
+        'error'
+      );
+    }
+  };
+
+  const handleUploadLogo = async (file: File) => {
+    setUploadingLogo(true);
+    try {
+      const compressedDataUrl = await compressLogoImage(file);
+      if (isLocalMode) {
+        localSaveCustomLogo(compressedDataUrl);
+      } else {
+        if (!user) return;
+        await saveCustomLogo(user.uid, compressedDataUrl);
+      }
+      setCustomLogoUrl(compressedDataUrl);
+      showToast('Logo klub berhasil diperbarui.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal mengganti logo klub.',
+        'error'
+      );
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const handleResetLogo = async () => {
+    setUploadingLogo(true);
+    try {
+      if (isLocalMode) {
+        localDeleteCustomLogo();
+      } else {
+        if (!user) return;
+        await deleteCustomLogo(user.uid);
+      }
+      setCustomLogoUrl(null);
+      showToast('Logo dikembalikan ke bawaan.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal mengembalikan logo.',
+        'error'
+      );
+    } finally {
+      setUploadingLogo(false);
     }
   };
 
@@ -667,6 +801,7 @@ function CashierApp() {
   if (!user && !isLocalMode) {
     return (
       <LoginScreen
+        logoUrl={localGetCustomLogo()}
         loading={authLoading}
         error={authError}
         onSignIn={() => void handleSignIn()}
@@ -680,7 +815,12 @@ function CashierApp() {
       {/* Hidden thermal receipt for window.print() */}
       <div className="print-only">
         {printTarget && (
-          <ReceiptPaper transaction={printTarget} settings={settings} forPrint />
+          <ReceiptPaper
+            transaction={printTarget}
+            settings={settings}
+            logoUrl={customLogoUrl}
+            forPrint
+          />
         )}
       </div>
 
@@ -695,7 +835,10 @@ function CashierApp() {
               onClick={() => setActiveTab('kasir')}
               className="flex items-center gap-2 min-w-0 flex-1 lg:flex-initial lg:shrink-0 cursor-pointer text-left"
             >
-              <ClubLogo className="w-8 h-8 lg:w-9 lg:h-9 object-contain shrink-0" />
+              <ClubLogo
+                src={customLogoUrl}
+                className="w-8 h-8 lg:w-9 lg:h-9 object-contain shrink-0"
+              />
               <span className="text-sm lg:text-base font-bold tracking-tight text-[#1B2A6B] whitespace-nowrap truncate min-w-0">
                 {settings.clubName}
               </span>
@@ -768,6 +911,27 @@ function CashierApp() {
 
         {/* Main Content */}
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 lg:px-6 pt-4 pb-20 lg:py-6">
+          {!isOnline && (
+            <div className="mb-3 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 flex items-center gap-2 text-xs font-medium text-amber-900">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>Sedang offline — tampilan memakai data yang tersimpan.</span>
+            </div>
+          )}
+
+          {!dismissPwaBanner && activeTab !== 'pengaturan' && (
+            <PWAInstallButton
+              variant="subtle"
+              onDismiss={() => {
+                setDismissPwaBanner(true);
+                try {
+                  window.sessionStorage.setItem('bsc_pwa_banner_dismissed', '1');
+                } catch {
+                  // Ignore storage errors
+                }
+              }}
+            />
+          )}
+
           {dataLoading ? (
             <div className="py-20 flex flex-col items-center justify-center gap-3 text-sm text-[#475569]">
               <Loader2 className="w-6 h-6 animate-spin text-[#1B2A6B]" />
@@ -821,9 +985,12 @@ function CashierApp() {
               {activeTab === 'rekap' && (
                 <RecapView
                   transactions={transactions}
+                  paperWidth={settings.paperWidth}
                   printerConnected={printer.connected}
                   printing={printing}
                   onPrintRecap={handlePrintRecap}
+                  onDownloadReportPdf={handleDownloadDailyReportPdf}
+                  onDownloadAllReceiptsPdf={handleDownloadAllReceiptsPdf}
                 />
               )}
 
@@ -832,6 +999,8 @@ function CashierApp() {
                   userEmail={user?.email || null}
                   isLocalMode={isLocalMode}
                   settings={settings}
+                  customLogoUrl={customLogoUrl}
+                  uploadingLogo={uploadingLogo}
                   tickets={tickets}
                   printerConnected={printer.connected}
                   printerName={printer.deviceName}
@@ -840,6 +1009,8 @@ function CashierApp() {
                   onDisconnectPrinter={handleDisconnectPrinter}
                   onTestPrint={handleTestPrint}
                   onSaveSettings={handleSaveSettings}
+                  onUploadLogo={handleUploadLogo}
+                  onResetLogo={handleResetLogo}
                   onCreateTicket={handleCreateTicket}
                   onUpdateTicket={handleUpdateTicket}
                   onDeleteTicket={handleDeleteTicket}
@@ -883,6 +1054,7 @@ function CashierApp() {
         <ReceiptModal
           transaction={activeReceipt}
           settings={settings}
+          logoUrl={customLogoUrl}
           printerConnected={printer.connected}
           printerName={printer.deviceName}
           printing={printing}
@@ -890,6 +1062,8 @@ function CashierApp() {
           onPrintBluetooth={handlePrintBluetooth}
           onConnectPrinter={handleConnectPrinter}
           onDownloadPdf={handleDownloadPdf}
+          onDownloadImage={handleDownloadImage}
+          onShareWhatsAppImage={handleShareWhatsAppImage}
           onVoidTransaction={receiptMode === 'history' ? handleVoidTx : undefined}
           primaryCtaLabel={receiptMode === 'new' ? 'Transaksi Baru' : 'Tutup'}
         />
